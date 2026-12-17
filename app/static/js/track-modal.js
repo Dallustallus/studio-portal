@@ -96,6 +96,7 @@
               <input type="file" id="cbFile" accept=".cpr" hidden>
               <button type="button" class="linkish" id="cbPick">Choose the .cpr file</button> to read its saved date
               (the file isn’t uploaded)${t.cubase_auto ? ` · <span class="ok-text">date is read from disk automatically</span>` : ""}.
+              <span id="cbDesk" hidden> · <button type="button" class="linkish" id="cbOpen">Open in Cubase</button> · <button type="button" class="linkish" id="cbReveal">Show in Explorer</button></span>
             </div>
 
             <label class="field" style="margin:0"><span class="lbl">Notes</span><textarea class="input" name="notes" rows="4" placeholder="Optional notes…">${esc(t.notes)}</textarea></label>
@@ -244,7 +245,24 @@
 
     /* ---------------- cubase file helper ---------------- */
     const cbFile = $("#cbFile");
-    $("#cbPick").addEventListener("click", () => cbFile.click());
+    $("#cbPick").addEventListener("click", () => {
+      const d = Studio.desktopApi();
+      if (!d) { cbFile.click(); return; }
+      // desktop app: native dialog gives the full path, so the date can be read from disk
+      d.choose_file("cpr").then((r) => {
+        if (!r) return;
+        field("cubase_path").value = r.path;
+        if (!field("cubase_modified").readOnly && r.modified) field("cubase_modified").value = r.modified;
+        toast("Path set; the saved date is read from the file");
+      });
+    });
+    Studio.desktop((d) => {
+      $("#cbDesk").hidden = false;
+      const need = () => { const p = field("cubase_path").value.trim(); if (!p) toast("No file path set", true); return p; };
+      const report = (r) => { if (r && !r.ok) toast(r.error || "Couldn't do that", true); };
+      $("#cbOpen").addEventListener("click", () => { const p = need(); if (p) d.open_path(p).then(report); });
+      $("#cbReveal").addEventListener("click", () => { const p = need(); if (p) d.reveal(p).then(report); });
+    });
     cbFile.addEventListener("change", () => {
       const f = cbFile.files[0];
       if (!f) return;

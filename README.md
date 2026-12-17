@@ -85,6 +85,18 @@ python run.py
 
 Then open <http://localhost:5055> (or `http://<server-ip>:5055` from another machine on your network).
 
+### Desktop window (Windows)
+
+```
+pip install -r requirements-desktop.txt
+python desktop.py            # or pythonw desktop.py for no console window
+```
+
+Same app and data in a native WebView2 window (port 5056, localhost only). In this mode a track's Cubase section gets a
+native file picker, **Open in Cubase** and **Show in Explorer**. `run.py` keeps working for the browser; run only one of the
+two at a time, since both would start the scheduled backup. Data folder: `./instance` if it exists, else `%APPDATA%\StudioPortal`
+(`STUDIO_INSTANCE` overrides). `STUDIO_DEBUG=1` opens the developer tools.
+
 > There is no login. Only expose it on a trusted network (see [Security](#security)).
 
 ### First-time data

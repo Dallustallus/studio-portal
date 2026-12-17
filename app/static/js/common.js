@@ -310,5 +310,14 @@ window.Studio = (() => {
   }
   document.addEventListener("DOMContentLoaded", () => { initNav(); resumeUndo(); });
 
-  return { esc, api, toast, offerUndo, openModal, askConfirm, projectModal, PROJECT_TYPES, fmtClock, fmtHMS, fmtHours, timeAgo };
+  /* ---- desktop bridge (pywebview). In a normal browser this stays null and callers fall back. */
+  const desktopApi = () => (window.pywebview && window.pywebview.api && window.pywebview.api.open_path ? window.pywebview.api : null);
+  // desktop(cb): calls cb(api) now if running in the desktop app, or as soon as the bridge is ready.
+  const desktop = (cb) => {
+    const now = desktopApi();
+    if (now) { cb(now); return; }
+    window.addEventListener("pywebviewready", () => { const a = desktopApi(); if (a) cb(a); }, { once: true });
+  };
+
+  return { esc, api, toast, offerUndo, openModal, askConfirm, projectModal, PROJECT_TYPES, fmtClock, fmtHMS, fmtHours, timeAgo, desktop, desktopApi };
 })();
