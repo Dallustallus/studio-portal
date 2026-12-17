@@ -44,9 +44,18 @@
         let done = 0, failed = 0;
         for (const [pid, list] of jobs) {
           list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-          const fd = new FormData();
-          list.forEach((it) => fd.append("files", it.file, it.file.name));
-          try { await api("POST", `/api/plugins/${pid}/images`, fd); } catch (_) { failed += list.length; }
+          try {
+            const withFile = list.filter((it) => it.file);
+            const withPath = list.filter((it) => it.path && !it.file);
+            if (withFile.length) {
+              const fd = new FormData();
+              withFile.forEach((it) => fd.append("files", it.file, it.file.name));
+              await api("POST", `/api/plugins/${pid}/images`, fd);
+            }
+            if (withPath.length) {
+              await api("POST", `/api/plugins/${pid}/images/from-paths`, { paths: withPath.map((it) => it.path) });
+            }
+          } catch (_) { failed += list.length; }
           done += list.length;
           bar.style.width = (100 * done / total) + "%";
           txt.textContent = `Uploaded ${done} of ${total}…`;
@@ -60,24 +69,45 @@
     saveBtn.disabled = true;
 
     /* ---- adding files ---- */
-    async function addFiles(files) {
-      files = [...files].filter((f) => IMG.test(f.name) || f.type.startsWith("image/"));
-      if (!files.length) return toast("Those aren't images", true);
-      if (items.length + files.length > 600) { files = files.slice(0, 600 - items.length); toast("Only the first 600 images are handled at once", true); }
-      const labelOf = (f) => (f.webkitRelativePath || f.name);
-      const res = await api("POST", "/api/plugins/match-images", { files: files.map(labelOf) });
-      files.forEach((file, i) => {
+    async function addMatched(entries) {
+      // entries: [{ name, file? | path?, url }]
+      if (!entries.length) return toast("Those aren't images", true);
+      if (items.length + entries.length > 600) {
+        entries = entries.slice(0, 600 - items.length);
+        toast("Only the first 600 images are handled at once", true);
+      }
+      const res = await api("POST", "/api/plugins/match-images", { files: entries.map((e) => e.name) });
+      entries.forEach((entry, i) => {
         const top = res[i].candidates[0], next = res[i].candidates[1];
-        const url = URL.createObjectURL(file); urls.push(url);
+        if (entry.url && entry.url.startsWith("blob:")) urls.push(entry.url);
         const confident = top && top.score >= HIGH && (!next || top.score - next.score >= 0.05);
         items.push({
-          file, url, name: labelOf(file), cands: res[i].candidates,
+          file: entry.file || null, path: entry.path || null, url: entry.url,
+          name: entry.name, cands: res[i].candidates,
           pick: top && top.score >= 0.6 ? byId.get(top.id) : null, score: top ? top.score : 0,
           include: !!confident,
         });
       });
       q("#bDrop").hidden = true; q("#bReview").hidden = false;
       drawTable();
+    }
+    async function addFiles(files) {
+      files = [...files].filter((f) => IMG.test(f.name) || f.type.startsWith("image/"));
+      if (!files.length) return toast("Those aren't images", true);
+      const entries = files.map((file) => {
+        const url = URL.createObjectURL(file);
+        return { file, name: file.webkitRelativePath || file.name, url };
+      });
+      await addMatched(entries);
+    }
+    async function addFolderPath(folder) {
+      const scanned = await api("POST", "/api/plugins/scan-image-folder", { folder });
+      const list = scanned.files || [];
+      if (!list.length) return toast("No images in that folder", true);
+      await addMatched(list.map((f) => ({
+        path: f.path, name: f.name,
+        url: `/api/local-media?path=${encodeURIComponent(f.path)}`,
+      })));
     }
     const confText = (it) => {
       const st = state(it);
@@ -145,7 +175,11 @@
     /* ---- pickers + drop ---- */
     const fileIn = q("#bFileIn"), dirIn = q("#bDirIn"), drop = q("#bDrop");
     q("#bFiles").addEventListener("click", () => fileIn.click());
-    q("#bFolder").addEventListener("click", () => dirIn.click());
+    q("#bFolder").addEventListener("click", () => {
+      const d = Studio.desktopApi();
+      if (!d) { dirIn.click(); return; }
+      d.choose_folder().then((p) => { if (p) addFolderPath(p); });
+    });
     q("#bMore").addEventListener("click", () => fileIn.click());
     fileIn.addEventListener("change", () => { addFiles(fileIn.files); fileIn.value = ""; });
     dirIn.addEventListener("change", () => { addFiles(dirIn.files); dirIn.value = ""; });

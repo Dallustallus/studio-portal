@@ -12,6 +12,7 @@ Environment:
 """
 import datetime
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +22,14 @@ from pathlib import Path
 HOST = "127.0.0.1"
 DEFAULT_PORT = 5056
 OPENABLE = {".cpr", ".pdf"}  # files the page may ask us to open with their default program
+MUTEX_NAME = "Local\\StudioPortalDesktop"
+
+
+def _bundle_root() -> Path:
+    """Project / frozen-extract root (templates, static). Not for writable data."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
 
 
 def _data_dir() -> Path:
@@ -46,6 +55,93 @@ def _pick_port() -> int:
     raise RuntimeError("no free local port")
 
 
+def _message(title: str, text: str, yes_no: bool = False) -> bool:
+    """Windows MessageBox. Returns True for OK / Yes."""
+    import ctypes
+
+    MB_OK = 0
+    MB_YESNO = 4
+    MB_ICONINFORMATION = 0x40
+    MB_ICONQUESTION = 0x20
+    IDYES = 6
+    flags = (MB_YESNO | MB_ICONQUESTION) if yes_no else (MB_OK | MB_ICONINFORMATION)
+    result = ctypes.windll.user32.MessageBoxW(None, text, title, flags)
+    return result == IDYES if yes_no else True
+
+
+def _choose_folder_tk(title: str) -> str | None:
+    """Folder picker before the WebView window exists (stdlib tkinter)."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    path = filedialog.askdirectory(title=title, mustexist=True)
+    root.destroy()
+    return path or None
+
+
+def _acquire_singleton():
+    """Named mutex so a second desktop.py exits instead of starting a second backup scheduler."""
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if not handle:
+        return None
+    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(handle)
+        return None
+    return handle
+
+
+def _looks_like_instance(folder: Path) -> bool:
+    return (folder / "studio.db").is_file()
+
+
+def _import_instance(src: Path, dest: Path) -> None:
+    """Copy database + uploads (+ backups if present) into an empty data dir."""
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src / "studio.db", dest / "studio.db")
+    for name in ("uploads", "backups"):
+        s, d = src / name, dest / name
+        if s.is_dir():
+            if d.exists():
+                shutil.rmtree(d)
+            shutil.copytree(s, d)
+
+
+def _maybe_import_data(data: Path) -> None:
+    """If the data dir has no database yet, offer to import an old instance/ folder."""
+    if (data / "studio.db").is_file():
+        return
+    if not _message(
+        "Studio Portal",
+        "No Studio Portal data was found in:\n"
+        f"{data}\n\n"
+        "Import an existing instance folder (with studio.db)?\n"
+        "Choose No to start with an empty catalogue.",
+        yes_no=True,
+    ):
+        return
+    chosen = _choose_folder_tk("Choose an existing Studio Portal instance folder")
+    if not chosen:
+        return
+    src = Path(chosen)
+    if not _looks_like_instance(src):
+        _message("Studio Portal", f"That folder has no studio.db:\n{src}")
+        return
+    if src.resolve() == data.resolve():
+        return
+    try:
+        _import_instance(src, data)
+        _message("Studio Portal", f"Imported data from:\n{src}")
+    except OSError as e:
+        _message("Studio Portal", f"Could not import that folder:\n{e}")
+        (data / "studio.db").unlink(missing_ok=True)
+
+
 class Bridge:
     """Exposed to the page as window.pywebview.api.* (public methods only).
 
@@ -64,7 +160,11 @@ class Bridge:
         """Native open dialog. Returns {path, modified} or None if cancelled."""
         import webview
 
-        types = {"cpr": ("Cubase projects (*.cpr)", "All files (*.*)"), "any": ("All files (*.*)",)}.get(kind, ("All files (*.*)",))
+        types = {
+            "cpr": ("Cubase projects (*.cpr)", "All files (*.*)"),
+            "txt": ("Text files (*.txt)", "All files (*.*)"),
+            "any": ("All files (*.*)",),
+        }.get(kind, ("All files (*.*)",))
         res = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, file_types=types)
         if not res:
             return None
@@ -104,9 +204,20 @@ class Bridge:
 
 
 def main():
+    mutex = _acquire_singleton()
+    if mutex is None:
+        _message("Studio Portal", "Studio Portal is already running.")
+        sys.exit(1)
+
     data = _data_dir()
     data.mkdir(parents=True, exist_ok=True)
+    _maybe_import_data(data)
     os.environ["STUDIO_INSTANCE"] = str(data)
+
+    # When frozen, ensure the app package is importable from the extract dir.
+    bundle = _bundle_root()
+    if str(bundle) not in sys.path:
+        sys.path.insert(0, str(bundle))
 
     import webview
     from werkzeug.serving import make_server
@@ -135,6 +246,12 @@ def main():
         )
     finally:
         server.shutdown()
+        try:
+            import ctypes
+
+            ctypes.windll.kernel32.CloseHandle(mutex)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

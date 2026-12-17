@@ -309,4 +309,11 @@
       if (t) openTrack(t, null, "time");
     }
   });
+
+  // Re-read Cubase "last saved" (and board state) while the board sits open.
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    if (document.querySelector(".modal-back")) return;
+    load();
+  }, 60_000);
 })();

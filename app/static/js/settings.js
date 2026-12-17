@@ -181,21 +181,38 @@
   /* ---------------- plug-in import ---------------- */
   const reportInput = $("#reportFile");
   const reportName = $("#reportFileName");
-  $("#pickReport").addEventListener("click", () => reportInput.click());
+  let reportPath = "";  // set by desktop native picker; otherwise the file input is used
+  const hasReport = () => !!(reportPath || reportInput.files[0]);
+  const setReportLabel = (name) => {
+    reportName.textContent = name || "No file chosen";
+    reportName.classList.toggle("has-file", !!name);
+  };
+  $("#pickReport").addEventListener("click", () => {
+    const d = Studio.desktopApi();
+    if (!d) { reportInput.click(); return; }
+    d.choose_file("txt").then((r) => {
+      if (!r) return;
+      reportPath = r.path;
+      reportInput.value = "";
+      setReportLabel(r.path.split(/[/\\]/).pop());
+    });
+  });
   reportInput.addEventListener("change", () => {
     const f = reportInput.files[0];
-    reportName.textContent = f ? f.name : "No file chosen";
-    reportName.classList.toggle("has-file", !!f);
+    reportPath = "";
+    setReportLabel(f ? f.name : "");
   });
   const prevBox = $("#importPreview");
-  const fileFd = () => { const fd = new FormData(); fd.append("file", reportInput.files[0]); return fd; };
+  const importBody = (mode) => reportPath
+    ? api("POST", `/api/plugins/import-from-path?mode=${mode}`, { path: reportPath })
+    : api("POST", `/api/plugins/import?mode=${mode}`, (() => { const fd = new FormData(); fd.append("file", reportInput.files[0]); return fd; })());
   const section = (title, items, fmt, cls = "") => items.length
     ? `<details class="imp-sec ${cls}" ${items.length <= 12 ? "open" : ""}><summary><b>${title}</b> <span class="tagchip">${items.length}</span></summary><ul class="plain-list tight">${items.slice(0, 300).map(fmt).join("")}${items.length > 300 ? `<li class="muted">…and ${items.length - 300} more</li>` : ""}</ul></details>` : "";
   $("#importBtn").addEventListener("click", async () => {
-    if (!reportInput.files[0]) return toast("Choose the Plug-in report.txt first", true);
+    if (!hasReport()) return toast("Choose the Plug-in report.txt first", true);
     $("#importBtn").disabled = true;
     try {
-      const r = await api("POST", "/api/plugins/import?mode=preview", fileFd());
+      const r = await importBody("preview");
       const nothing = !r.new.length && !r.changed.length && !r.missing.length && !r.restored.length;
       prevBox.hidden = false;
       prevBox.innerHTML = `
@@ -211,7 +228,7 @@
       $("#cancelImport").addEventListener("click", () => { prevBox.hidden = true; prevBox.innerHTML = ""; });
       $("#applyImport").addEventListener("click", async (e) => {
         e.target.disabled = true;
-        const done = await api("POST", "/api/plugins/import?mode=apply", fileFd());
+        const done = await importBody("apply");
         prevBox.hidden = true; prevBox.innerHTML = "";
         $("#importResult").innerHTML = `Imported: ${done.added} new, ${done.updated} updated, ${done.missing.length} flagged missing, ${done.restored.length} restored. <a href="/plugins/reports#imports">See the history</a>.`;
         toast("Import complete");
@@ -248,6 +265,13 @@
       : `<li class="muted">None yet. Saved in <code>${esc(st.folder)}</code>.</li>`;
   }
   const autoBody = () => ({ enabled: ab.enabled.checked, every: ab.every.value, weekday: +ab.weekday.value, hour: +ab.hour.value, keep: +ab.keep.value || 7, folder: ab.folder.value });
+  Studio.desktop(() => {
+    const btn = $("#abBrowse");
+    btn.hidden = false;
+    btn.addEventListener("click", () => {
+      Studio.desktopApi().choose_folder().then((p) => { if (p) ab.folder.value = p; });
+    });
+  });
   $("#abSave").addEventListener("click", async () => { paintAuto(await api("PUT", "/api/backup/auto", autoBody())); toast("Backup settings saved"); });
   $("#abRun").addEventListener("click", async (e) => {
     e.target.disabled = true; $("#abStatus").textContent = "Backing up…";
@@ -299,10 +323,11 @@
     if (!f) return toast("Choose a backup zip first", true);
     const ok = await askConfirm({
       title: "Restore this backup?",
-      message: "Your current database and uploads will be replaced. A safety copy is saved under instance/backups/ first.",
+      message: "Your current database and uploads will be replaced. A safety copy is saved under instance/backups/ first. Any playing audio will be stopped first.",
       confirmLabel: "Restore",
     });
     if (!ok) return;
+    if (typeof Studio.stopAudio === "function") Studio.stopAudio();
     const fd = new FormData();
     fd.append("file", f);
     $("#restoreBtn").disabled = true;

@@ -72,19 +72,19 @@ Ideas are grouped by module. The order inside each group is roughly the order I'
 
 ---
 
-## Phase 5 — Desktop app (pywebview, Windows)  ⬜ planned
+## Phase 5 — Desktop app (pywebview, Windows)  🚧 in progress
 
 The same Flask app, shown in a native window instead of a browser tab, with access to the local machine.
 
 | | Feature | Notes |
 |---|---------|-------|
-| ⬜ | **Window launcher** | pywebview starts the server on a free local port (127.0.0.1 only) and opens the window; closing it stops the server. |
-| ⬜ | **Open in Cubase** | Button on a track to open the `.cpr` in Cubase (default-app launch of the saved path). |
-| ⬜ | **Last saved from the file** | Read the `.cpr` modified time straight from the path, refreshed whenever the track is opened or the board loads (the field is already there; today it only works if the server can see the path). |
-| ⬜ | **Native file dialogs** | Choose the `.cpr`, backup folder, screenshots folder and report file with real Windows dialogs. |
-| ⬜ | **Per-user data folder** | Default instance folder under `%APPDATA%`, with the current `instance/` importable. |
-| ⬜ | **Packaging** | PyInstaller build and installer; icon; optional start-with-Windows. |
-| ⬜ | **Cubase integration ideas** | Watch the project folder for saves, auto-refresh the plug-in report, list the plug-ins a `.cpr` uses (if readable). |
+| ✅ | **Window launcher** | `desktop.py`: pywebview + Werkzeug on 127.0.0.1:5056; closing the window stops the server. Single-instance mutex. |
+| ✅ | **Open in Cubase** | Track modal: Open in Cubase + Show in Explorer via the pywebview bridge. |
+| ✅ | **Last saved from the file** | Server reads `.cpr` mtime when the path exists; board reloads every 60s while visible (skips open modals). |
+| ✅ | **Native file dialogs** | `.cpr`, Cubase report `.txt`, auto-backup folder, bulk screenshot folder (browser file inputs remain as fallback). |
+| ✅ | **Per-user data folder** | `./instance` if present, else `%APPDATA%\StudioPortal`; first empty dir can import an old `instance/`. |
+| ✅ | **Packaging** | PyInstaller onedir via `build-desktop.ps1` → `dist\StudioPortal\StudioPortal.exe`. Icon / start-with-Windows / installer UI later. |
+| ⬜ | **Cubase integration ideas** | Watch the project folder for saves, auto-refresh the plug-in report, list the plug-ins a `.cpr` uses (if readable). Needs a separate design discussion. |
 
 ---
 

@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import click
@@ -7,12 +8,30 @@ from flask import Flask
 from . import db
 
 
+def _package_root() -> Path:
+    """Directory that contains the `app` package (source tree or PyInstaller extract)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent.parent
+
+
 def create_app(test_config=None) -> Flask:
-    root = Path(__file__).resolve().parent.parent
-    instance = Path(os.environ.get("STUDIO_INSTANCE", root / "instance"))
+    root = _package_root()
+    # Writable data never lives inside a frozen bundle.
+    default_instance = (
+        Path(os.environ.get("APPDATA") or Path.home()) / "StudioPortal"
+        if getattr(sys, "frozen", False)
+        else root / "instance"
+    )
+    instance = Path(os.environ.get("STUDIO_INSTANCE", default_instance))
     instance.mkdir(parents=True, exist_ok=True)
 
-    app = Flask(__name__, instance_path=str(instance))
+    app = Flask(
+        __name__,
+        instance_path=str(instance),
+        template_folder=str(root / "app" / "templates"),
+        static_folder=str(root / "app" / "static"),
+    )
     app.config.update(
         SECRET_KEY=os.environ.get("SECRET_KEY", "dev-change-me"),
         DATABASE=str(instance / "studio.db"),

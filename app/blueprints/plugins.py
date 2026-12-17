@@ -1,11 +1,14 @@
+import io
 import json
+import mimetypes
 import re
+import shutil
 import uuid
 from datetime import date
 from pathlib import Path
 
 from flask import (Blueprint, abort, current_app, jsonify, render_template, request,
-                   send_from_directory)
+                   send_file, send_from_directory)
 
 from ..db import get_db, one, rows
 from ..services import activity, trash
@@ -275,16 +278,97 @@ def images_cover(iid):
 
 
 # ---- import / maintenance (used by Settings)
+def _run_plugin_import(text: str, filename: str):
+    if "VST3 Plug-ins" not in text and "VST2 Plug-ins" not in text:
+        return jsonify(error="That doesn't look like a Cubase plug-in report."), 400
+    return jsonify(import_report(text, apply=request.args.get("mode") != "preview", filename=filename))
+
+
 @bp.post("/api/plugins/import")
 def plugins_import():
     """?mode=preview shows what would change; ?mode=apply (default) does it."""
     f = request.files.get("file")
     if not f:
         return jsonify(error="Choose a Cubase 'Plug-in report.txt' file."), 400
-    text = decode_report(f.read())
-    if "VST3 Plug-ins" not in text and "VST2 Plug-ins" not in text:
-        return jsonify(error="That doesn't look like a Cubase plug-in report."), 400
-    return jsonify(import_report(text, apply=request.args.get("mode") != "preview", filename=f.filename or ""))
+    return _run_plugin_import(decode_report(f.read()), f.filename or "")
+
+
+@bp.post("/api/plugins/import-from-path")
+def plugins_import_from_path():
+    """Desktop app: import a Cubase report by absolute path on this machine."""
+    path = Path(str((request.get_json(silent=True) or {}).get("path") or "")).expanduser()
+    if not path.is_file():
+        return jsonify(error="File not found."), 400
+    try:
+        raw = path.read_bytes()
+    except OSError as e:
+        return jsonify(error=str(e)), 400
+    return _run_plugin_import(decode_report(raw), path.name)
+
+
+@bp.post("/api/plugins/scan-image-folder")
+def scan_image_folder():
+    """Desktop app: list image files under a folder (for bulk match + import)."""
+    folder = Path(str((request.get_json(silent=True) or {}).get("folder") or "")).expanduser()
+    if not folder.is_dir():
+        return jsonify(error="Folder not found."), 400
+    files = []
+    try:
+        for p in sorted(folder.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in ALLOWED_IMG:
+                continue
+            rel = str(p.relative_to(folder)).replace("\\", "/")
+            files.append({"name": rel, "path": str(p)})
+            if len(files) >= 600:
+                break
+    except OSError as e:
+        return jsonify(error=str(e)), 400
+    return jsonify(files=files)
+
+
+@bp.get("/api/local-media")
+def local_media():
+    """Serve a local image by absolute path (desktop bulk-import thumbnails)."""
+    path = Path(str(request.args.get("path") or "")).expanduser()
+    if not path.is_file() or path.suffix.lower() not in ALLOWED_IMG:
+        abort(404)
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return send_file(io.BytesIO(path.read_bytes()), mimetype=mime, download_name=path.name)
+
+
+@bp.post("/api/plugins/<int:pid>/images/from-paths")
+def images_from_paths(pid):
+    """Desktop app: copy local image files into the plug-in's gallery."""
+    _get(pid)
+    paths = (request.get_json(silent=True) or {}).get("paths") or []
+    db = get_db()
+    pos = db.execute(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM plugin_images WHERE plugin_id = ?", (pid,)
+    ).fetchone()[0]
+    saved = 0
+    dest_dir = Path(current_app.config["UPLOAD_DIR"], "plugins")
+    for raw in paths:
+        p = Path(str(raw or "")).expanduser()
+        ext = p.suffix.lower()
+        if ext not in ALLOWED_IMG or not p.is_file():
+            continue
+        name = f"{uuid.uuid4().hex}{ext}"
+        try:
+            shutil.copy2(p, dest_dir / name)
+        except OSError:
+            continue
+        db.execute(
+            "INSERT INTO plugin_images (plugin_id, filename, position) VALUES (?, ?, ?)", (pid, name, pos)
+        )
+        pos += 1
+        saved += 1
+    if saved:
+        p = one("SELECT name FROM plugins WHERE id = ?", (pid,))
+        activity.log("plugin", f"Added {saved} image{'s' if saved > 1 else ''}", p["name"], url=f"/plugins/?open={pid}")
+    db.commit()
+    if not saved:
+        return jsonify(error="No valid images (png, jpg, webp, gif)."), 400
+    return jsonify(_get(pid))
 
 
 @bp.get("/api/import-log")

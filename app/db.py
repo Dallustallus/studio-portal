@@ -108,9 +108,22 @@ _MIGRATIONS = [
 ]
 
 
+def _schema_path() -> Path:
+    here = Path(__file__).resolve().parent / "schema.sql"
+    if here.is_file():
+        return here
+    # PyInstaller: schema shipped as data next to the extracted app package
+    import sys
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        bundled = Path(sys._MEIPASS) / "app" / "schema.sql"
+        if bundled.is_file():
+            return bundled
+    return here
+
+
 def init_db(app) -> None:
     """Create tables, apply additive migrations and seed defaults. Safe to run repeatedly."""
-    schema = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
+    schema = _schema_path().read_text(encoding="utf-8")
     db = sqlite3.connect(app.config["DATABASE"])
     try:
         # columns first, so schema statements that reference them (indexes) never fail

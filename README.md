@@ -92,10 +92,21 @@ pip install -r requirements-desktop.txt
 python desktop.py            # or pythonw desktop.py for no console window
 ```
 
-Same app and data in a native WebView2 window (port 5056, localhost only). In this mode a track's Cubase section gets a
-native file picker, **Open in Cubase** and **Show in Explorer**. `run.py` keeps working for the browser; run only one of the
-two at a time, since both would start the scheduled backup. Data folder: `./instance` if it exists, else `%APPDATA%\StudioPortal`
-(`STUDIO_INSTANCE` overrides). `STUDIO_DEBUG=1` opens the developer tools.
+Same app and data in a native WebView2 window (port 5056, localhost only). In this mode you get native file/folder
+dialogs for Cubase `.cpr` paths, Cubase plug-in reports, backup folders and screenshot folders, plus **Open in Cubase**
+and **Show in Explorer**. A second launch is refused so the backup scheduler only runs once. `run.py` keeps working for
+the browser. Data folder: `./instance` if it exists, else `%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first
+empty data dir you can import an old `instance/` folder. `STUDIO_DEBUG=1` opens the developer tools.
+
+#### Build the `.exe`
+
+```
+pip install -r requirements-build.txt
+.\build-desktop.ps1
+```
+
+Output: `dist\StudioPortal\StudioPortal.exe` (onedir). The frozen app stores data in `%APPDATA%\StudioPortal` unless
+`STUDIO_INSTANCE` is set. `build/` and `dist/` are git-ignored.
 
 > There is no login. Only expose it on a trusted network (see [Security](#security)).
 

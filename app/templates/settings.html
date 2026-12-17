@@ -138,7 +138,10 @@
         <label class="field" style="flex:0 0 7rem"><span class="lbl">Keep last</span><input class="input" type="number" id="abKeep" min="1" max="60"></label>
       </div>
       <label class="field"><span class="lbl">Folder (optional)</span>
-        <input class="input" id="abFolder" placeholder="" autocomplete="off">
+        <div class="file-picker" style="margin:0">
+          <input class="input" id="abFolder" placeholder="" autocomplete="off" style="flex:1">
+          <button class="btn" type="button" id="abBrowse" hidden>{{ icon('folder', 16) }} Browse</button>
+        </div>
         <span class="muted" style="font-size:.8rem">Leave empty to use the default. Use a full path to put copies on another drive, e.g. <code>/mnt/backup</code> or <code>D:\Backups</code>.</span></label>
       <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
         <button class="btn primary" id="abSave">Save</button>

@@ -657,5 +657,14 @@
     };
   }
 
-  Studio.audioPanel = audioPanel;
+  // Global halt for restore: the open panel registers itself here.
+  let activePanel = null;
+  Studio.audioPanel = (root, track, opts = {}) => {
+    const panel = audioPanel(root, track, opts);
+    activePanel = panel;
+    const destroy = panel.destroy;
+    panel.destroy = () => { if (activePanel === panel) activePanel = null; destroy(); };
+    return panel;
+  };
+  Studio.stopAudio = () => { if (activePanel) activePanel.stop(); };
 })();
