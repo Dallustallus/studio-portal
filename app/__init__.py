@@ -1,0 +1,71 @@
+import os
+from pathlib import Path
+
+import click
+from flask import Flask
+
+from . import db
+
+
+def create_app(test_config=None) -> Flask:
+    root = Path(__file__).resolve().parent.parent
+    instance = Path(os.environ.get("STUDIO_INSTANCE", root / "instance"))
+    instance.mkdir(parents=True, exist_ok=True)
+
+    app = Flask(__name__, instance_path=str(instance))
+    app.config.update(
+        SECRET_KEY=os.environ.get("SECRET_KEY", "dev-change-me"),
+        DATABASE=str(instance / "studio.db"),
+        UPLOAD_DIR=str(instance / "uploads"),
+        MAX_CONTENT_LENGTH=300 * 1024 * 1024,
+        NO_SCHEDULER=os.environ.get("STUDIO_NO_SCHEDULER") == "1",
+    )
+    if test_config:
+        app.config.update(test_config)
+    Path(app.config["UPLOAD_DIR"], "plugins").mkdir(parents=True, exist_ok=True)
+    Path(app.config["UPLOAD_DIR"], "tracks").mkdir(parents=True, exist_ok=True)
+    Path(app.config["UPLOAD_DIR"], "covers").mkdir(parents=True, exist_ok=True)
+
+    db.init_db(app)
+    app.teardown_appcontext(db.close_db)
+
+    from .blueprints import core, plugins, projects, plugin_tools, system
+
+    app.register_blueprint(core.bp)
+    app.register_blueprint(projects.bp)
+    app.register_blueprint(plugins.bp)
+    app.register_blueprint(plugin_tools.bp)
+    app.register_blueprint(system.bp)
+
+    @app.before_request
+    def _start_scheduler():
+        # started on the first request, i.e. only in the process that actually serves the app
+        if not app.extensions.get("autobackup_started") and not app.config.get("NO_SCHEDULER"):
+            from .services import autobackup
+            autobackup.start(app)
+
+    @app.context_processor
+    def inject_globals():
+        from . import themes
+
+        appearance = db.get_setting("appearance", themes.DEFAULT_APPEARANCE)
+        return {
+            "nav_projects": projects.sidebar_projects(),
+            "nav_archived": projects.sidebar_projects(archived=True),
+            "nav_collections": plugin_tools.sidebar_collections(),
+            "theme_css": themes.style_block(appearance),
+        }
+
+    @app.cli.command("import-plugins")
+    @click.argument("report", type=click.Path(exists=True, dir_okay=False))
+    def import_plugins_cmd(report):
+        """Import a Cubase 'Plug-in report.txt' into the catalogue."""
+        from .services.cubase import decode_report, import_report
+
+        s = import_report(decode_report(Path(report).read_bytes()), filename=Path(report).name)
+        click.echo(
+            f"{s['found']} in report: {len(s['new'])} new, {len(s['changed'])} changed, "
+            f"{len(s['missing'])} missing, {len(s['restored'])} restored."
+        )
+
+    return app

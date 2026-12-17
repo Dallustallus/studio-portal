@@ -1,0 +1,112 @@
+# Studio Portal — Roadmap
+
+Legend: ✅ done · 🚧 in progress · ⬜ planned
+
+Ideas are grouped by module. The order inside each group is roughly the order I'd build them.
+
+---
+
+## Phase 1 — Projects & Tracks  (current)
+
+| | Feature | Notes |
+|---|---------|-------|
+| ✅ | **Audio versions** | Several audio files per track ("Mix v1", "Mix v2", "Master"), each with a label, upload date and loudness readout. Old single previews were migrated into versions. |
+| ✅ | **A/B comparison** | Pick two versions, flip between them while playing in sync, optional loudness-matching so the louder one doesn't "win". |
+| ✅ | **Waveform player** | Waveform with click-to-seek, drag to set a loop region, play/stop with Space. |
+| ✅ | **Timestamped comments** | "Snare too loud at 1:24" — click to jump, tick off when fixed. Markers show on the waveform. |
+| ✅ | **Loudness readout** | Integrated loudness (LUFS, ITU-R BS.1770-4), sample peak and duration, calculated in the browser on upload. Verified against the standard's tables and the EBU Tech 3341 test signals. |
+| ✅ | **Cubase project link** | Path to the `.cpr`, plus a "last saved" date (read from the file you pick, or automatically if the path is visible to the server). Shown on cards. |
+| ✅ | **Release checklist templates** | Reusable checklists (Recording, Mix, Master, Artwork, Metadata & release) that you apply to a track in one click. Manage them in Settings; save any checklist as a template. |
+| ✅ | **Calendar & due-date view** | Month calendar, drag a track to another day to reschedule, "Unscheduled" list, overdue badges. |
+| ✅ | **Collaborators & credits** | Per-track credits (name, role, split %), ISRC per track, UPC + release date per project, "copy credits" text. |
+| ✅ | **Time tracking** | Start/stop timer per track that survives page reloads, manual time entries, totals per track and project, running timer shown in the top bar. |
+| ✅ | **Archive** | Archive finished projects: hidden from the side menu and "All tracks", still reachable from "Archived" and fully restorable. |
+| ✅ | **Project artwork** | Cover image per project, shown in the side menu, board header and project editor. |
+
+---
+
+## Phase 2 — Plug-in Catalogue ✅ done
+
+| | Feature | Notes |
+|---|---------|-------|
+| ✅ | **Bulk image import** | Drop a folder of screenshots; match them to plug-ins by filename. Review screen before import; folder names help match generic file names. |
+| ✅ | **Collections** | Hand-picked lists such as "Vocal chain" or "Mastering essentials". |
+| ✅ | **Usage log** | Mark a plug-in as used on a track; see what you never use and what you rely on. |
+| ✅ | **Failed plug-in report** | One page listing everything marked "not working", with notes and export. |
+| ✅ | **Duplicate finder** | Show which plug-ins do the same job (e.g. 12 EQs) with a keep / retire flag. Also finds near-identical names. |
+| ✅ | **Presets & notes** | Favourite settings per plug-in ("vocal air boost"). |
+| ✅ | **License tracking** | Type, price, dates, serial, renewal reminders; totals report and CSV (serials never exported). |
+| ✅ | **Auto-fetch details** | Reads the vendor page's description and preview image; you choose what to keep. Public addresses only. |
+| ✅ | **Re-import diff** | Preview before applying; vanished plug-ins are flagged Missing (not deleted); history kept. |
+
+---
+
+## Phase 3 — Platform & quality of life ✅ done
+
+| | Feature | Notes |
+|---|---------|-------|
+| ✅ | **Scheduled backups** | Runs inside the app (so it also works in a Windows app): daily or weekly, keep the last N, optional folder, catch-up after downtime, "Back up now". |
+| ✅ | **Global search** | `Ctrl+K` across projects, tracks, plug-ins (incl. presets) and collections, plus page links. |
+| ✅ | **Keyboard shortcuts** | `?` list, `g` + letter to navigate, `n` for "new" on the current page, `/` filter, `Ctrl+Z` undo. |
+| ✅ | **Undo for deletes** | Undo toast; 14-day recycle bin with restore (files included). |
+| ✅ | **Activity log** | What changed and when, by day, filterable, kept for a year. |
+| ✅ | **Export** | CSV / JSON of plug-ins, tracks and everything; printable plug-in catalogue (vendor / function / collection). |
+| ✅ | **Housekeeping** | `.gitignore`, git repo, automated tests (`tests/`). |
+| — | ~~Mobile layout~~ | Not planned: the app is heading for a desktop window (Phase 5). |
+| — | ~~Optional login~~ | Not planned: a local desktop app doesn't need one. Keep it on a trusted network until then. |
+
+---
+
+## Phase 4 — New modules
+
+| | Module | Notes |
+|---|--------|-------|
+| ⬜ | **Sample library** | Index sample folders with tags, BPM, key and previews. |
+| ⬜ | **Reference tracks** | Commercial tracks to compare against, with notes. |
+| ⬜ | **Gear inventory** | Hardware, serial numbers, maintenance. |
+| ⬜ | **Ideas inbox** | Quick capture of lyrics, voice memos, riffs → turn into a track. |
+| ⬜ | **Release planner** | Distribution dates, streaming links, promotion checklist. |
+| ⬜ | **Finances** | Income, expenses, royalty splits per project. |
+
+---
+
+---
+
+## Phase 5 — Desktop app (pywebview, Windows)  ⬜ planned
+
+The same Flask app, shown in a native window instead of a browser tab, with access to the local machine.
+
+| | Feature | Notes |
+|---|---------|-------|
+| ⬜ | **Window launcher** | pywebview starts the server on a free local port (127.0.0.1 only) and opens the window; closing it stops the server. |
+| ⬜ | **Open in Cubase** | Button on a track to open the `.cpr` in Cubase (default-app launch of the saved path). |
+| ⬜ | **Last saved from the file** | Read the `.cpr` modified time straight from the path, refreshed whenever the track is opened or the board loads (the field is already there; today it only works if the server can see the path). |
+| ⬜ | **Native file dialogs** | Choose the `.cpr`, backup folder, screenshots folder and report file with real Windows dialogs. |
+| ⬜ | **Per-user data folder** | Default instance folder under `%APPDATA%`, with the current `instance/` importable. |
+| ⬜ | **Packaging** | PyInstaller build and installer; icon; optional start-with-Windows. |
+| ⬜ | **Cubase integration ideas** | Watch the project folder for saves, auto-refresh the plug-in report, list the plug-ins a `.cpr` uses (if readable). |
+
+---
+
+## Phase 6 — Producer assistant (local LLM + documentation RAG)  ⬜ planned
+
+An optional chat that answers from your own manuals and your own catalogue, using a local model served through an OpenAI-compatible API (Unsloth). Target hardware: 12 GB VRAM, so a 7-8B (or tight 14B) quantised chat model with the embedding model on the CPU.
+
+| | Feature | Notes |
+|---|---------|-------|
+| ⬜ | **Chat server setting** | Base URL, model name and optional key (Settings). Any OpenAI-compatible server works, so the model can be swapped freely. Connection test button. Everything is off until configured. |
+| ⬜ | **Manuals library** | Attach a manual PDF to a plug-in; drop Cubase / hardware manuals into a docs folder. Text is chunked with page numbers and embedded locally (small CPU embedding model, vectors in SQLite). Optional dependency, base app stays Flask-only. |
+| ⬜ | **Ask this plug-in** | Box in the plug-in drawer that answers only from that plug-in's manual, with citations (manual + page, click to open). |
+| ⬜ | **Producer chat** | Global panel that also knows your catalogue (what you own, tags, presets, notes) and, from a track, its BPM / key / notes / plug-ins used. "How do I get X in Y?" and "what of mine would suit a parallel drum bus?", linking to plug-in cards. |
+| ⬜ | **Save the answer** | Turn a reply into a preset note or collection entry. Always a button you press, never an automatic action. |
+| ⬜ | **Grounding rules** | Answer from retrieved text, cite it, and say when it is general advice with no source (small models invent parameter names otherwise). |
+| ⬜ | **Fine-tune (later)** | Unsloth fine-tune for answer style / format and tool use, using logged good answers. Not for memorising manuals. |
+
+---
+
+## Known limitations
+
+- **Loudness** uses the exact BS.1770-4 filters and gating and passes the standard's reference values and the EBU Tech 3341 test signals (`/static/selftest/loudness.html`). It does not measure **true peak** (only sample peak), and loudness range (LRA) isn't shown. Older readings made with the first, approximate method are re-measured automatically when the track is opened.
+- **Audio formats** the waveform and loudness can read depend on the browser's decoder (mp3, wav, m4a, ogg are safe; some AIFF/FLAC files may play but not analyse).
+- **Cubase "last saved"** can only be read automatically if the `.cpr` path is visible to the server. Otherwise pick the file in the browser (which reads its modified date) or type the date. The desktop app (Phase 5) removes this limitation.
+- **Backups are full copies** (about the size of your audio). Keep an eye on disk space or lower the number kept.

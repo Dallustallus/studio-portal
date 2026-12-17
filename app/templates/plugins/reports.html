@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Plug-in reports · Studio Portal{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/plugins.css') }}">{% endblock %}
+
+{% block content %}
+<div class="page">
+  <h1 class="page-title">Plug-in reports</h1>
+  <p class="page-sub">Housekeeping for the catalogue: what's broken, what's duplicated, what you never use, what you've paid for.</p>
+  <div class="settings-tabs" id="repTabs">
+    <button class="tab active" data-tab="failed">Failed</button>
+    <button class="tab" data-tab="duplicates">Duplicates</button>
+    <button class="tab" data-tab="usage">Usage</button>
+    <button class="tab" data-tab="licences">Licences</button>
+    <button class="tab" data-tab="imports">Imports</button>
+  </div>
+  <div id="repBody" class="rep-body"><div class="empty">Loading…</div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/reports.js') }}"></script>{% endblock %}

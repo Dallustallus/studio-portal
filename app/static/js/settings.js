@@ -1,0 +1,319 @@
+/* Settings page: tabs, live theme editor, stage manager, plug-in import. */
+(() => {
+  const { api, toast, esc, askConfirm } = Studio;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  /* ---------------- tabs (deep-linkable: /settings#stages) ---------------- */
+  function showTab(name) {
+    if (!$(`#tab-${name}`)) name = "appearance";
+    $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+    $$(".tab-panel").forEach((p) => (p.hidden = p.id !== `tab-${name}`));
+    history.replaceState(null, "", "#" + name);
+  }
+  $$(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+  showTab(location.hash.slice(1) || "appearance");
+
+  /* ---------------- appearance ---------------- */
+  const { presets, keys } = THEME;
+  const root = document.documentElement;
+  let saved = JSON.parse(JSON.stringify(THEME.current));
+  let st = JSON.parse(JSON.stringify(saved));
+  const DENSITY = { compact: 0.8, comfortable: 1, spacious: 1.25 };
+
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const colour = (k) => st.overrides[k] || presets[st.preset][k];
+
+  /* Live preview = set the same variables inline on <html> (beats the server <style>). */
+  function apply() {
+    for (const k of Object.keys(keys)) root.style.setProperty(`--${k}`, colour(k));
+    root.style.setProperty("--accent-text", lum(colour("accent")) < 0.4 ? "#ffffff" : "#16120a");
+    root.style.setProperty("--radius", st.radius + "px");
+    root.style.setProperty("--fs", (14 * st.font_scale).toFixed(2) + "px");
+    root.style.setProperty("--density", DENSITY[st.density]);
+    root.style.colorScheme = lum(colour("bg")) < 0.4 ? "dark" : "light";
+    syncControls();
+  }
+
+  function syncControls() {
+    $$(".preset").forEach((b) => b.classList.toggle("active", b.dataset.preset === st.preset));
+    $$(".colour-row").forEach((row) => {
+      const k = row.dataset.key;
+      $("input", row).value = colour(k);
+      $("code", row).textContent = colour(k);
+      row.classList.toggle("changed", k in st.overrides);
+    });
+    $("#radius").value = st.radius; $("#radiusOut").textContent = st.radius + "px";
+    $("#fontScale").value = st.font_scale; $("#fontScaleOut").textContent = Math.round(st.font_scale * 100) + "%";
+    $$("#density button").forEach((b) => b.classList.toggle("active", b.dataset.v === st.density));
+  }
+
+  $$(".preset").forEach((b) => b.addEventListener("click", () => {
+    st.preset = b.dataset.preset;
+    st.overrides = {};            // a fresh theme starts clean
+    apply();
+  }));
+  $$(".colour-row").forEach((row) => {
+    const k = row.dataset.key;
+    $("input", row).addEventListener("input", (e) => {
+      if (e.target.value === presets[st.preset][k]) delete st.overrides[k];
+      else st.overrides[k] = e.target.value;
+      apply();
+    });
+    $(".reset", row).addEventListener("click", () => { delete st.overrides[k]; apply(); });
+  });
+  $("#radius").addEventListener("input", (e) => { st.radius = +e.target.value; apply(); });
+  $("#fontScale").addEventListener("input", (e) => { st.font_scale = +e.target.value; apply(); });
+  $$("#density button").forEach((b) => b.addEventListener("click", () => { st.density = b.dataset.v; apply(); }));
+
+  $("#saveTheme").addEventListener("click", async () => {
+    const r = await api("PUT", "/api/appearance", st);
+    saved = JSON.parse(JSON.stringify(r.appearance)); st = JSON.parse(JSON.stringify(saved));
+    toast("Appearance saved");
+  });
+  $("#discardTheme").addEventListener("click", () => { st = JSON.parse(JSON.stringify(saved)); apply(); });
+  $("#resetTheme").addEventListener("click", async () => {
+    if (!(await askConfirm({
+      title: "Reset appearance?",
+      message: "All theme colours, radius and density go back to the Session Flow defaults.",
+      confirmLabel: "Reset",
+      danger: true,
+    }))) return;
+    const r = await api("DELETE", "/api/appearance");
+    saved = JSON.parse(JSON.stringify(r.appearance)); st = JSON.parse(JSON.stringify(saved));
+    apply(); toast("Reset to default");
+  });
+  syncControls();
+
+  /* ---------------- stages ---------------- */
+  const list = $("#stageList");
+  Sortable.create(list, {
+    handle: ".handle", animation: 150, ghostClass: "sortable-ghost",
+    onEnd: async () => {
+      await api("POST", "/api/stages/reorder", { ids: $$(".stage-row", list).map((r) => +r.dataset.id) });
+      toast("Order saved");
+    },
+  });
+  const saveStage = async (row) => {
+    const name = $("input.input", row).value.trim();
+    if (!name) return toast("A stage needs a name", true);
+    await api("PUT", `/api/stages/${row.dataset.id}`, { name, colour: $("input[type=color]", row).value });
+  };
+  list.addEventListener("change", (e) => { const row = e.target.closest(".stage-row"); if (row) saveStage(row); });
+  list.addEventListener("click", async (e) => {
+    const del = e.target.closest("[data-del]");
+    if (!del) return;
+    const row = del.closest(".stage-row");
+    if (!(await askConfirm({
+      title: "Delete stage?",
+      message: "Any tracks in this stage move to the first remaining stage.",
+      confirmLabel: "Delete stage",
+    }))) return;
+    await api("DELETE", `/api/stages/${row.dataset.id}`);
+    row.remove();
+  });
+  $("#addStage").addEventListener("click", async () => {
+    const name = $("#newStageName").value.trim();
+    if (!name) return toast("Enter a stage name", true);
+    const s = await api("POST", "/api/stages", { name, colour: $("#newStageColour").value });
+    const row = document.createElement("div");
+    row.className = "stage-row"; row.dataset.id = s.id;
+    row.innerHTML = `<span class="handle" title="Drag to reorder">${$(".stage-row .handle")?.innerHTML || "⋮⋮"}</span>
+      <input type="color" value="${esc(s.colour)}" aria-label="Colour">
+      <input class="input" value="${esc(s.name)}" maxlength="40" aria-label="Stage name">
+      <button class="icon-btn" data-del title="Delete stage">✕</button>`;
+    list.appendChild(row);
+    $("#newStageName").value = "";
+    toast("Stage added");
+  });
+  $("#newStageName").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#addStage").click(); });
+
+  /* ---------------- checklist templates ---------------- */
+  const tplList = $("#tplList");
+  const tplCard = (t) => `
+    <div class="tpl-card" data-id="${t.id}">
+      <div class="tpl-head">
+        <input class="input" data-name value="${esc(t.name)}" maxlength="60" aria-label="Template name">
+        <span class="muted" style="white-space:nowrap">${t.items.length} items</span>
+      </div>
+      <textarea class="input tpl-items" data-items rows="${Math.min(14, Math.max(5, t.items.length + 1))}" placeholder="One to-do per line">${esc(t.items.join("\n"))}</textarea>
+      <div class="tpl-foot">
+        <button class="btn primary sm" data-save>Save</button>
+        <button class="btn ghost danger sm" data-del>Delete</button>
+      </div>
+    </div>`;
+  async function loadTemplates() {
+    const list = await api("GET", "/api/templates");
+    tplList.innerHTML = list.length ? list.map(tplCard).join("") : `<div class="empty">No templates yet.</div>`;
+  }
+  tplList.addEventListener("click", async (e) => {
+    const card = e.target.closest(".tpl-card");
+    if (!card) return;
+    const id = card.dataset.id;
+    if (e.target.closest("[data-save]")) {
+      const name = $("[data-name]", card).value.trim();
+      if (!name) return toast("A template needs a name", true);
+      const items = $("[data-items]", card).value.split("\n").map((x) => x.trim()).filter(Boolean);
+      const t = await api("PUT", `/api/templates/${id}`, { name, items });
+      card.outerHTML = tplCard(t);
+      toast("Template saved");
+    } else if (e.target.closest("[data-del]")) {
+      if (!(await askConfirm({ title: "Delete template?", message: "Tracks that already used it keep their checklist.", confirmLabel: "Delete template" }))) return;
+      const res = await api("DELETE", `/api/templates/${id}`);
+      card.remove();
+      Studio.offerUndo(res, { onDone: loadTemplates });
+    }
+  });
+  $("#tplAdd").addEventListener("click", async () => {
+    const t = await api("POST", "/api/templates", { name: "New template", items: [] });
+    if (tplList.querySelector(".empty")) tplList.innerHTML = "";
+    tplList.insertAdjacentHTML("beforeend", tplCard(t));
+    const card = tplList.lastElementChild;
+    card.scrollIntoView({ block: "center" });
+    const n = $("[data-name]", card); n.focus(); n.select();
+  });
+  loadTemplates();
+
+  /* ---------------- plug-in import ---------------- */
+  const reportInput = $("#reportFile");
+  const reportName = $("#reportFileName");
+  $("#pickReport").addEventListener("click", () => reportInput.click());
+  reportInput.addEventListener("change", () => {
+    const f = reportInput.files[0];
+    reportName.textContent = f ? f.name : "No file chosen";
+    reportName.classList.toggle("has-file", !!f);
+  });
+  const prevBox = $("#importPreview");
+  const fileFd = () => { const fd = new FormData(); fd.append("file", reportInput.files[0]); return fd; };
+  const section = (title, items, fmt, cls = "") => items.length
+    ? `<details class="imp-sec ${cls}" ${items.length <= 12 ? "open" : ""}><summary><b>${title}</b> <span class="tagchip">${items.length}</span></summary><ul class="plain-list tight">${items.slice(0, 300).map(fmt).join("")}${items.length > 300 ? `<li class="muted">…and ${items.length - 300} more</li>` : ""}</ul></details>` : "";
+  $("#importBtn").addEventListener("click", async () => {
+    if (!reportInput.files[0]) return toast("Choose the Plug-in report.txt first", true);
+    $("#importBtn").disabled = true;
+    try {
+      const r = await api("POST", "/api/plugins/import?mode=preview", fileFd());
+      const nothing = !r.new.length && !r.changed.length && !r.missing.length && !r.restored.length;
+      prevBox.hidden = false;
+      prevBox.innerHTML = `
+        <h3 style="margin:0 0 .4rem">What would change</h3>
+        <p class="muted" style="margin-top:0">${r.found} plug-ins in the report · ${r.unchanged} unchanged.${r.already_missing ? ` ${r.already_missing} were already missing.` : ""} <b>Nothing has been changed yet.</b></p>
+        ${nothing ? `<div class="empty" style="padding:1rem">The catalogue already matches this report.</div>` : ""}
+        ${section("New plug-ins", r.new, (p) => `<li>${esc(p.name)} <span class="muted">${esc(p.vendor)} · ${esc(p.kind)}</span></li>`, "ok")}
+        ${section("Updated", r.changed, (p) => `<li>${esc(p.name)} <span class="muted">${esc(p.changes.join("; "))}</span></li>`)}
+        ${section("No longer in the report (will be flagged “Missing”, not deleted)", r.missing, (p) => `<li>${esc(p.name)} <span class="muted">${esc(p.vendor)}</span></li>`, "warn")}
+        ${section("Back again", r.restored, (p) => `<li>${esc(p.name)} <span class="muted">${esc(p.vendor)}</span></li>`)}
+        ${section("Blocklisted by Cubase", r.blocklisted, (p) => `<li>${esc(p.name)}</li>`, "warn")}
+        <div class="imp-actions"><button class="btn primary" id="applyImport">Apply import</button><button class="btn ghost" id="cancelImport">Cancel</button></div>`;
+      $("#cancelImport").addEventListener("click", () => { prevBox.hidden = true; prevBox.innerHTML = ""; });
+      $("#applyImport").addEventListener("click", async (e) => {
+        e.target.disabled = true;
+        const done = await api("POST", "/api/plugins/import?mode=apply", fileFd());
+        prevBox.hidden = true; prevBox.innerHTML = "";
+        $("#importResult").innerHTML = `Imported: ${done.added} new, ${done.updated} updated, ${done.missing.length} flagged missing, ${done.restored.length} restored. <a href="/plugins/reports#imports">See the history</a>.`;
+        toast("Import complete");
+      });
+    } finally { $("#importBtn").disabled = false; }
+  });
+  $("#retagBtn").addEventListener("click", async () => {
+    const r = await api("POST", "/api/plugins/retag");
+    let msg = `${r.updated} updated`;
+    if (r.filled) msg += `, ${r.filled} newly tagged`;
+    if (r.untagged) msg += `, ${r.untagged} still untagged`;
+    $("#retagResult").textContent = msg + ".";
+  });
+
+  /* ---------------- automatic backups, recycle bin ---------------- */
+  const ab = { enabled: $("#abEnabled"), every: $("#abEvery"), weekday: $("#abWeekday"), hour: $("#abHour"), keep: $("#abKeep"), folder: $("#abFolder") };
+  ab.hour.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, "0")}:00</option>`).join("");
+  const syncWeekday = () => { $("#abWeekdayField").hidden = ab.every.value !== "weekly"; };
+  ab.every.addEventListener("change", syncWeekday);
+  const mb = (n) => (n / 1048576 >= 10 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)) + " MB";
+  function paintAuto(st) {
+    const s = st.settings;
+    ab.enabled.checked = s.enabled; ab.every.value = s.every; ab.weekday.value = s.weekday;
+    ab.hour.value = s.hour; ab.keep.value = s.keep; ab.folder.value = s.folder; ab.folder.placeholder = st.folder;
+    syncWeekday();
+    const x = st.status;
+    $("#abStatus").textContent = !x ? "No backup has run yet." : x.ok ? `Last backup: ${x.at} (${x.reason}, ${mb(x.size)})` : `Last backup FAILED at ${x.at}: ${x.error}`;
+    $("#abStatus").style.color = x && !x.ok ? "var(--danger)" : "";
+    const total = st.files.reduce((n, f) => n + f.size, 0);
+    $("#abFiles").innerHTML = st.files.length
+      ? st.files.map((f) => `<li data-name="${esc(f.name)}"><span class="grow">${esc(f.at)} <span class="muted">· ${mb(f.size)}</span></span>
+          <a class="btn sm" href="/api/backup/auto/${esc(f.name)}">Download</a><button class="btn sm danger" data-del>Delete</button></li>`).join("")
+        + `<li class="muted">${st.files.length} backup${st.files.length > 1 ? "s" : ""}, ${mb(total)} in total — in <code>${esc(st.folder)}</code></li>`
+      : `<li class="muted">None yet. Saved in <code>${esc(st.folder)}</code>.</li>`;
+  }
+  const autoBody = () => ({ enabled: ab.enabled.checked, every: ab.every.value, weekday: +ab.weekday.value, hour: +ab.hour.value, keep: +ab.keep.value || 7, folder: ab.folder.value });
+  $("#abSave").addEventListener("click", async () => { paintAuto(await api("PUT", "/api/backup/auto", autoBody())); toast("Backup settings saved"); });
+  $("#abRun").addEventListener("click", async (e) => {
+    e.target.disabled = true; $("#abStatus").textContent = "Backing up…";
+    try { paintAuto(await api("PUT", "/api/backup/auto", autoBody())); paintAuto(await api("POST", "/api/backup/auto/run")); toast("Backup created"); }
+    catch (_) { paintAuto(await api("GET", "/api/backup/auto")); }
+    finally { e.target.disabled = false; }
+  });
+  $("#abFiles").addEventListener("click", async (e) => {
+    const li = e.target.closest("[data-name]");
+    if (!li || !e.target.closest("[data-del]")) return;
+    if (!(await askConfirm({ title: "Delete this backup?", message: li.dataset.name, confirmLabel: "Delete backup" }))) return;
+    paintAuto(await api("DELETE", `/api/backup/auto/${li.dataset.name}`));
+  });
+  api("GET", "/api/backup/auto").then(paintAuto);
+
+  const trashEl = $("#trashList");
+  async function loadTrash() {
+    const items = await api("GET", "/api/trash");
+    trashEl.innerHTML = items.length ? items.map((t) => `<li data-id="${t.id}"><span class="grow"><b>${esc(t.label)}</b> <span class="tagchip">${esc(t.kind)}</span>
+        <span class="muted">· deleted ${esc(new Date(t.created_at.replace(" ", "T") + "Z").toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</span></span><button class="btn sm" data-restore>Restore</button><button class="btn sm ghost" data-discard>Delete for good</button></li>`).join("")
+      : `<li class="muted">Nothing deleted recently.</li>`;
+  }
+  trashEl.addEventListener("click", async (e) => {
+    const li = e.target.closest("[data-id]");
+    if (!li) return;
+    if (e.target.closest("[data-restore]")) {
+      const r = await api("POST", `/api/undo/${li.dataset.id}`);
+      toast(r.skipped ? `Restored (${r.skipped} part${r.skipped > 1 ? "s" : ""} couldn't be)` : `Restored “${r.label}”`);
+      loadTrash();
+    } else if (e.target.closest("[data-discard]")) {
+      if (!(await askConfirm({ title: "Delete for good?", message: "This can't be undone.", confirmLabel: "Delete for good" }))) return;
+      await api("DELETE", `/api/trash/${li.dataset.id}`);
+      loadTrash();
+    }
+  });
+  loadTrash();
+
+  /* ---------------- backup / restore ---------------- */
+  const restoreInput = $("#restoreFile");
+  const restoreName = $("#restoreFileName");
+  $("#pickRestore").addEventListener("click", () => restoreInput.click());
+  restoreInput.addEventListener("change", () => {
+    const f = restoreInput.files[0];
+    restoreName.textContent = f ? f.name : "No file chosen";
+    restoreName.classList.toggle("has-file", !!f);
+  });
+  $("#restoreBtn").addEventListener("click", async () => {
+    const f = restoreInput.files[0];
+    if (!f) return toast("Choose a backup zip first", true);
+    const ok = await askConfirm({
+      title: "Restore this backup?",
+      message: "Your current database and uploads will be replaced. A safety copy is saved under instance/backups/ first.",
+      confirmLabel: "Restore",
+    });
+    if (!ok) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    $("#restoreBtn").disabled = true;
+    try {
+      const r = await api("POST", "/api/backup/restore", fd);
+      $("#restoreResult").textContent =
+        `Restored — ${r.files} media files. Safety copy: ${r.safety_db}. Reload the page.`;
+      toast("Restore complete");
+      setTimeout(() => location.reload(), 900);
+    } finally {
+      $("#restoreBtn").disabled = false;
+    }
+  });
+})();

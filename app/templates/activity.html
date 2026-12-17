@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Activity · Studio Portal{% endblock %}
+
+{% block content %}
+<div class="page">
+  <h1 class="page-title">Activity</h1>
+  <p class="page-sub">A running history of what changed, newest first. Kept for a year. Deleted something by mistake? Settings → Backup &amp; export → Recently deleted.</p>
+  <div class="act-filter seg-row" id="actFilter">
+    <div class="seg">
+      <button type="button" class="active" data-kind="">All</button>
+      <button type="button" data-kind="track">Tracks</button>
+      <button type="button" data-kind="project">Projects</button>
+      <button type="button" data-kind="audio">Audio</button>
+      <button type="button" data-kind="time">Time</button>
+      <button type="button" data-kind="plugin">Plug-ins</button>
+      <button type="button" data-kind="collection">Collections</button>
+      <button type="button" data-kind="system">System</button>
+    </div>
+  </div>
+  <div id="actBody"><div class="empty">Loading…</div></div>
+  <div style="margin:1rem 0"><button class="btn" id="actMore" hidden>Show older</button></div>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/activity.js') }}"></script>{% endblock %}

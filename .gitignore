@@ -1,0 +1,16 @@
+# runtime data (your database, uploads, backups, recycle bin)
+instance/
+logs/
+ideas/
+# environments & caches
+.venv/
+__pycache__/
+*.pyc
+.scratch/
+.cursor/
+*.log
+
+# chat history exported for the Windows move (personal; copy the folder, do not publish)
+docs/history/
+AGENTS.md
+

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }}</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 1.5rem 2rem 3rem; font: 10.5pt/1.35 system-ui, "Segoe UI", Roboto, sans-serif; color: #111; background: #fff; }
+    header { display: flex; align-items: baseline; gap: 1rem; border-bottom: 2px solid #111; padding-bottom: .5rem; margin-bottom: 1rem; }
+    h1 { margin: 0; font-size: 18pt; }
+    .meta { color: #555; font-size: 9.5pt; flex: 1; }
+    .bar { display: flex; gap: .5rem; align-items: center; }
+    button, select { font: inherit; padding: .35rem .8rem; border: 1px solid #888; border-radius: 6px; background: #f4f4f4; cursor: pointer; }
+    button.primary { background: #111; color: #fff; border-color: #111; }
+    .cols { column-width: 17rem; column-gap: 2rem; }
+    section { break-inside: avoid-column; margin: 0 0 1rem; }
+    h2 { font-size: 11pt; margin: 0 0 .25rem; padding-bottom: .15rem; border-bottom: 1px solid #999; }
+    h2 small { font-weight: 400; color: #666; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: .12rem 0; break-inside: avoid; }
+    .v { color: #666; font-size: 9pt; }
+    .tag { font-size: 8.5pt; color: #555; }
+    .flag { font-size: 8pt; border: 1px solid #b33; color: #b33; border-radius: 4px; padding: 0 .3rem; margin-left: .3rem; }
+    .star { color: #000; letter-spacing: -1px; }
+    .det { margin: .1rem 0 .3rem 1rem; font-size: 9pt; color: #444; }
+    @media print {
+      .bar { display: none; }
+      body { padding: 0; font-size: 9.5pt; }
+      @page { margin: 14mm; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>{{ title }}</h1>
+    <div class="meta">{{ total }} plug-in{{ '' if total == 1 else 's' }} · {{ today }}</div>
+    <div class="bar">
+      <form method="get" style="display:contents">
+        {% for k in ['kind', 'collection', 'fav'] %}{% if request.args.get(k) %}<input type="hidden" name="{{ k }}" value="{{ request.args.get(k) }}">{% endif %}{% endfor %}
+        <select name="group" onchange="this.form.submit()" aria-label="Group by">
+          <option value="vendor" {{ 'selected' if group == 'vendor' }}>Group by vendor</option>
+          <option value="function" {{ 'selected' if group == 'function' }}>Group by function</option>
+          <option value="none" {{ 'selected' if group == 'none' }}>No grouping (A–Z)</option>
+        </select>
+        <label><input type="checkbox" name="details" value="1" {{ 'checked' if details }} onchange="this.form.submit()"> Notes</label>
+      </form>
+      <button class="primary" onclick="window.print()">Print / Save as PDF</button>
+    </div>
+  </header>
+
+  <div class="cols">
+    {% for name, items in groups %}
+    <section>
+      {% if name %}<h2>{{ name }} <small>{{ items|length }}</small></h2>{% endif %}
+      <ul>
+        {% for p in items %}
+        <li>
+          {{ p.name }}
+          {% if p.version %}<span class="v">{{ p.version }}</span>{% endif %}
+          {% if p.rating %}<span class="star">{{ '★' * p.rating }}</span>{% endif %}
+          {% if p.favourite %}<span class="star">♥</span>{% endif %}
+          {% if not p.working %}<span class="flag">failed</span>{% endif %}
+          {% if p.keep_status == 'retire' %}<span class="flag">retire</span>{% endif %}
+          {% if p.missing_from_cubase %}<span class="flag">missing</span>{% endif %}
+          {% if group != 'vendor' and p.vendor %}<span class="tag">— {{ p.vendor }}</span>{% endif %}
+          {% if group != 'function' and p.tags %}<div class="tag">{{ p.tags|join(', ') }}</div>{% endif %}
+          {% if details and (p.description or p.notes or p.fail_note) %}
+          <div class="det">{{ p.fail_note or '' }}{{ ' · ' if p.fail_note and (p.notes or p.description) }}{{ p.notes or p.description }}</div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  </div>
+  {% if not groups %}<p>No plug-ins match.</p>{% endif %}
+</body>
+</html>

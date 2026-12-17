@@ -1,0 +1,117 @@
+{% from "_macros.html" import icon %}
+{% set path = request.path %}
+{% set kind = request.args.get('kind', '') %}
+{% set fav = request.args.get('fav', '') %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Studio Portal{% endblock %}</title>
+  {# All colours/radius/font-size are CSS variables generated from Settings → Appearance #}
+  <style id="theme-vars">{{ theme_css|safe }}</style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+<header class="topbar">
+  <button class="icon-btn only-narrow" id="navToggle" aria-label="Menu">{{ icon('menu', 20) }}</button>
+  <a class="brand" href="{{ url_for('core.home') }}">{{ icon('wrench', 26) }}<span>Studio Portal</span></a>
+  <span class="grow"></span>
+  <button class="search-btn" id="searchBtn" type="button" title="Search everything (Ctrl+K)">{{ icon('search', 16) }}<span>Search</span><kbd>Ctrl K</kbd></button>
+  {# live timer (see static/js/timer.js) #}
+  <a class="timer-widget" id="timerWidget" href="#" hidden title="Timer running — open track">
+    <i class="tw-dot"></i><span class="tw-title ellipsis"></span><span class="tw-time mono">0:00:00</span>
+    <button type="button" class="tw-stop" title="Stop timer" aria-label="Stop timer"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>
+  </a>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <nav>
+      <a class="nav-item {{ 'active' if path == '/' }}" href="{{ url_for('core.home') }}">{{ icon('home') }}<span>Home</span></a>
+
+      <div class="nav-sep"></div>
+
+      <div class="nav-section" data-collapse="music">
+        <button class="nav-section-head" type="button">
+          <span>Music production</span>{{ icon('chev-down', 16) }}
+        </button>
+        <div class="nav-section-body">
+
+          {# ---- Projects module ---- #}
+          <div class="nav-group {{ 'open' if path.startswith('/projects') }}" data-collapse="projects">
+            <button class="nav-item nav-toggle {{ 'active-parent' if path.startswith('/projects') }}" type="button">
+              {{ icon('board') }}<span>Projects &amp; Tracks</span>{{ icon('chev-right', 16) }}
+            </button>
+            <div class="nav-children">
+              <a class="nav-child {{ 'active' if path == '/projects/' }}" href="{{ url_for('projects.board') }}">
+                <span class="dot all"></span><span class="grow">All tracks</span>
+              </a>
+              {% for p in nav_projects %}
+              <a class="nav-child {{ 'active' if path == '/projects/%d'|format(p.id) }}" href="{{ url_for('projects.board', project_id=p.id) }}" title="{{ p.type }}">
+                {% if p.cover_url %}<img class="nav-cover" src="{{ p.cover_url }}" alt="">{% else %}<span class="dot" style="background:{{ p.colour }}"></span>{% endif %}
+                <span class="grow ellipsis">{{ p.name }}</span>
+                <span class="count">{{ p.done }}/{{ p.total }}</span>
+                <span class="mini-bar"><i style="width:{{ (100 * p.done / p.total)|round|int if p.total else 0 }}%;background:{{ p.colour }}"></i></span>
+              </a>
+              {% endfor %}
+              <button class="nav-child add" type="button" id="navNewProject">{{ icon('plus', 14) }}<span>New project</span></button>
+              {% if nav_archived %}
+              {% set cur_pid = path.split('/')[2]|int(0) if path.startswith('/projects/') and path.split('/')|length > 2 else 0 %}
+              <div class="nav-archived {{ 'open' if cur_pid in nav_archived|map(attribute='id')|list }}">
+                <button class="nav-child add nav-archived-toggle" type="button">{{ icon('folder', 14) }}<span class="grow">Archived</span><span class="count">{{ nav_archived|length }}</span></button>
+                <div class="nav-archived-list">
+                  {% for p in nav_archived %}
+                  <a class="nav-child {{ 'active' if path == '/projects/%d'|format(p.id) }}" href="{{ url_for('projects.board', project_id=p.id) }}" title="{{ p.type }} (archived)">
+                    {% if p.cover_url %}<img class="nav-cover" src="{{ p.cover_url }}" alt="">{% else %}<span class="dot" style="background:{{ p.colour }}"></span>{% endif %}
+                    <span class="grow ellipsis">{{ p.name }}</span>
+                    <span class="count">{{ p.done }}/{{ p.total }}</span>
+                  </a>
+                  {% endfor %}
+                </div>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+
+          {# ---- Plug-in catalogue module ---- #}
+          <div class="nav-group {{ 'open' if path.startswith('/plugins') }}" data-collapse="plugins">
+            <button class="nav-item nav-toggle {{ 'active-parent' if path.startswith('/plugins') }}" type="button">
+              {{ icon('sliders') }}<span>Plug-in Catalogue</span>{{ icon('chev-right', 16) }}
+            </button>
+            <div class="nav-children">
+              <a class="nav-child {{ 'active' if path == '/plugins/' and not kind and not fav }}" href="{{ url_for('plugins.catalogue') }}"><span class="grow">All plug-ins</span></a>
+              <a class="nav-child {{ 'active' if kind == 'Effect' }}" href="{{ url_for('plugins.catalogue', kind='Effect') }}"><span class="grow">Effects</span></a>
+              <a class="nav-child {{ 'active' if kind == 'Instrument' }}" href="{{ url_for('plugins.catalogue', kind='Instrument') }}"><span class="grow">Instruments</span></a>
+              <a class="nav-child {{ 'active' if fav }}" href="{{ url_for('plugins.catalogue', fav=1) }}"><span class="grow">Favourites</span></a>
+              <a class="nav-child {{ 'active' if path == '/plugins/collections' }}" href="{{ url_for('plugintools.collections_page') }}">{{ icon('folder', 14) }}<span class="grow">Collections</span><span class="count">{{ nav_collections|length }}</span></a>
+              {% for c in nav_collections %}
+              <a class="nav-child sub {{ 'active' if path == '/plugins/collections/%d'|format(c.id) }}" href="{{ url_for('plugintools.collections_page', cid=c.id) }}" title="{{ c.name }}"><span class="grow ellipsis">{{ c.name }}</span><span class="count">{{ c.n }}</span></a>
+              {% endfor %}
+              <a class="nav-child {{ 'active' if path == '/plugins/reports' }}" href="{{ url_for('plugintools.reports_page') }}">{{ icon('list', 14) }}<span class="grow">Reports</span></a>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <div class="nav-sep"></div>
+
+      <a class="nav-item {{ 'active' if path == '/activity' }}" href="{{ url_for('system.activity_page') }}">{{ icon('clock') }}<span>Activity</span></a>
+      <a class="nav-item {{ 'active' if path.startswith('/settings') }}" href="{{ url_for('core.settings') }}">{{ icon('cog') }}<span>Settings</span></a>
+    </nav>
+  </aside>
+
+  <main class="main">{% block content %}{% endblock %}</main>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script src="{{ url_for('static', filename='js/common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/timer.js') }}"></script>
+<script src="{{ url_for('static', filename='js/palette.js') }}"></script>
+<script src="{{ url_for('static', filename='js/shortcuts.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

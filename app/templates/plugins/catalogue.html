@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Plug-in Catalogue · Studio Portal{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/plugins.css') }}">{% endblock %}
+
+{% block content %}
+<div class="page-fill">
+  <div class="cat-toolbar">
+    <h1 class="cat-title">Plug-in Catalogue <span class="pill" id="resultCount"></span></h1>
+    <label class="search big">{{ icon('search', 16) }}
+      <input id="q" placeholder="Search by name, vendor or what it does — e.g. compressor, reverb, FabFilter…  ( / )" autocomplete="off">
+    </label>
+    <label class="inline-sel">Group
+      <select class="input" id="groupBy">
+        <option value="vendor">Vendor</option>
+        <option value="function">Function</option>
+        <option value="category">Cubase category</option>
+        <option value="kind">Effect / Instrument</option>
+        <option value="none">No grouping</option>
+      </select>
+    </label>
+    <label class="inline-sel">Sort
+      <select class="input" id="sortBy">
+        <option value="name">Name / best match</option>
+        <option value="used">Most used</option>
+        <option value="recent">Recently used</option>
+        <option value="rating">Top rated</option>
+      </select>
+    </label>
+    <div class="seg" id="groupFold" title="Collapse or expand every group">
+      <button type="button" id="collapseAll" data-fold="collapse">Collapse all</button>
+      <button type="button" id="expandAll" data-fold="expand">Expand all</button>
+    </div>
+    <div class="seg" id="viewToggle">
+      <button type="button" data-view="grid" title="Cards">{{ icon('grid', 16) }}</button>
+      <button type="button" data-view="list" title="List">{{ icon('list', 16) }}</button>
+    </div>
+    <button class="btn" id="bulkImages" title="Add screenshots for many plug-ins at once">{{ icon('image', 16) }} Import images</button>
+    <button class="btn primary" id="addPlugin">{{ icon('plus', 16) }} Add</button>
+  </div>
+
+  <div class="cat-body">
+    <aside class="facets" id="facets"></aside>
+    <section class="results">
+      <div class="active-filters" id="activeFilters"></div>
+      <div id="results"><div class="empty">Loading…</div></div>
+    </section>
+  </div>
+</div>
+
+<div class="drawer-back" id="drawerBack" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Plug-in details"></aside>
+
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+  <button type="button" class="lightbox-close" id="lbClose" aria-label="Close">✕</button>
+  <button type="button" class="lightbox-nav prev" id="lbPrev" aria-label="Previous">‹</button>
+  <button type="button" class="lightbox-nav next" id="lbNext" aria-label="Next">›</button>
+  <div class="lightbox-inner">
+    <img id="lbImg" alt="">
+    <div class="lightbox-caption" id="lbCaption"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.CATALOGUE = {{ {'kind': request.args.get('kind', ''), 'fav': request.args.get('fav', '') != '', 'q': request.args.get('q', ''), 'open': request.args.get('open', ''), 'review': request.args.get('review', '')}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/plugin-extras.js') }}"></script>
+<script src="{{ url_for('static', filename='js/plugins.js') }}"></script>
+<script src="{{ url_for('static', filename='js/plugin-bulk.js') }}"></script>
+{% endblock %}

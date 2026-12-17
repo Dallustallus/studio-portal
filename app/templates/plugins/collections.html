@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Collections · Studio Portal{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/plugins.css') }}">{% endblock %}
+
+{% block content %}
+<div class="page" id="collPage" data-active="{{ active_id or '' }}">
+  <div class="page-head-row">
+    <div>
+      <h1 class="page-title" id="collTitle">Collections</h1>
+      <p class="page-sub" id="collSub">Hand-picked groups of plug-ins, like “Vocal chain” or “Mastering essentials”.</p>
+    </div>
+    <span class="grow"></span>
+    <div id="collActions"></div>
+  </div>
+  <div id="collBody"><div class="empty">Loading…</div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/Sortable.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/collections.js') }}"></script>
+{% endblock %}

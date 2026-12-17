@@ -1,0 +1,661 @@
+/* Audio panel for the track editor:
+   - several audio versions per track (upload by drop / browse)
+   - waveform: click to seek, drag to set a loop region
+   - timestamped comments with markers on the waveform
+   - A/B compare two versions in sync, optionally loudness-matched
+   - waveform + loudness (BS.1770-4 LUFS, sample peak) are analysed in the browser and cached on the server
+*/
+(() => {
+  const { esc, api, toast, askConfirm, fmtClock, timeAgo } = Studio;
+
+  const I = {
+    play: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+    start: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="3" height="14" rx="1"/><path d="M20 5v14L9 12z"/></svg>',
+    loop: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg>',
+    x: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    dl: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M6 12l6 6 6-6M4 20h16"/></svg>',
+    plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    flag: '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M5 3v18h2v-7h11l-2-4 2-4H7V3z"/></svg>',
+  };
+
+  const AUDIO_RE = /\.(mp3|wav|m4a|aac|ogg|flac|aiff?|webm)$/i;
+  const MAX_BYTES = 250 * 1024 * 1024;
+  const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  const fmtDb = (v) => (v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(1));
+
+  /* ------------------------------------------------------------------ analysis */
+  /* Decode, build a waveform and measure BS.1770-4 integrated loudness (see loudness.js). */
+  async function analyse(arrayBuffer) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error("No Web Audio");
+    const ctx = new AC();
+    let audio;
+    try { audio = await ctx.decodeAudioData(arrayBuffer.slice(0)); } finally { ctx.close(); }
+
+    const n = audio.length, sr = audio.sampleRate;
+    const BINS = 800;
+    const binSize = Math.max(1, Math.floor(n / BINS));
+    const peaks = new Float32Array(BINS);
+    let samplePeak = 0;
+    const channels = [];
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      const d = audio.getChannelData(c);
+      channels.push(d);
+      for (let b = 0; b < BINS; b++) {
+        const from = b * binSize, to = b === BINS - 1 ? n : from + binSize;
+        let m = peaks[b];
+        for (let i = from; i < to; i++) { const a = d[i] < 0 ? -d[i] : d[i]; if (a > m) m = a; }
+        peaks[b] = m;
+        if (m > samplePeak) samplePeak = m;
+      }
+    }
+    const norm = samplePeak > 0 ? samplePeak : 1;
+    const out = {
+      duration: audio.duration, peaks: Array.from(peaks, (p) => p / norm), lufs: null,
+      peak_db: samplePeak > 0 ? Math.round(20 * Math.log10(samplePeak) * 10) / 10 : -120,
+      analysis_ver: Loudness.VERSION,
+    };
+    try {
+      const m = await Loudness.measure(channels, sr);
+      if (m.lufs != null) out.lufs = Math.round(m.lufs * 10) / 10;
+    } catch (_) { /* waveform still works */ }
+    return out;
+  }
+
+  // analyse one file at a time so a big album import doesn't exhaust memory
+  let analysisChain = Promise.resolve();
+  const queueAnalysis = (fn) => (analysisChain = analysisChain.then(fn, fn));
+
+  /* ------------------------------------------------------------------ panel */
+  function audioPanel(root, track, opts = {}) {
+    const onChange = opts.onChange || (() => {});
+    let versions = track.versions.map((v) => ({ ...v }));
+    let comments = track.comments.map((c) => ({ ...c }));
+    let slotA = versions.length ? versions[versions.length - 1].id : null;
+    let slotB = null;
+    let cur = "A";
+    let matchLoud = true;
+    let loop = { start: null, end: null, on: false };
+    let sel = null;                       // live drag selection {a, b} in seconds
+    let hoverX = null;
+    let cmLock = null;                    // time captured when the comment box was focused
+    let raf = 0;
+    let playing = false;
+    let destroyed = false;
+    const els = new Map();                // version id -> Audio
+    const analysing = new Set();
+    const failed = new Set();
+
+    root.innerHTML = `
+      <div class="ap-drop" id="apDrop">
+        <input type="file" id="apFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aiff,.aif" multiple hidden>
+        <span class="ap-drop-msg"><b>Drop audio here</b> or <button type="button" class="linkish" id="apPick">browse</button> — each file becomes a new version</span>
+      </div>
+      <div id="apMain" hidden>
+        <div class="ap-ab" id="apAB" hidden></div>
+        <div class="ap-wave" id="apWave">
+          <canvas id="apCanvas"></canvas>
+          <div class="ap-markers" id="apMarkers"></div>
+          <div class="ap-tip" id="apTip" hidden></div>
+          <div class="ap-busy" id="apBusy" hidden></div>
+        </div>
+        <div class="ap-transport">
+          <button type="button" class="ap-btn" id="apStart" title="Back to start">${I.start}</button>
+          <button type="button" class="ap-play" id="apPlay" title="Play / pause (Space)">${I.play}</button>
+          <span class="ap-time mono"><span id="apCur">0:00</span> / <span id="apDur">0:00</span></span>
+          <span class="grow"></span>
+          <button type="button" class="ap-chip" id="apLoop" title="Loop the selected region (drag on the waveform to select)">${I.loop}<span>Loop</span></button>
+          <button type="button" class="ap-chip" id="apLoopClear" title="Clear loop region" hidden>${I.x}</button>
+        </div>
+        <div class="ap-stats" id="apStats"></div>
+
+        <div class="tm-label tm-label-row"><span>Comments</span><span class="cl-count" id="apCmCount"></span></div>
+        <div class="cl ap-cm-box">
+          <div id="apComments"></div>
+          <div class="cl-row cl-new ap-cm-new">
+            <button type="button" class="cl-plus" id="apCmAdd" title="Add comment" aria-label="Add comment">${I.plus}</button>
+            <input class="cl-text" id="apCmText" placeholder="Comment at 0:00 — press Enter" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="tm-label tm-label-row" style="margin-top:1.1rem"><span>Versions</span><span class="cl-count" id="apVerCount"></span></div>
+        <div class="ap-versions" id="apVersions"></div>
+      </div>`;
+
+    const $ = (s) => root.querySelector(s);
+    const drop = $("#apDrop"), fileIn = $("#apFile"), main = $("#apMain");
+    const canvas = $("#apCanvas"), g2 = canvas.getContext("2d");
+    const waveEl = $("#apWave"), tip = $("#apTip"), busy = $("#apBusy"), markersEl = $("#apMarkers");
+    const playBtn = $("#apPlay"), curEl = $("#apCur"), durEl = $("#apDur");
+    const loopBtn = $("#apLoop"), loopClear = $("#apLoopClear");
+    const cmText = $("#apCmText");
+    const css = getComputedStyle(root);
+    const colour = (v, fb) => css.getPropertyValue(v).trim() || fb;
+
+    /* ---------- helpers ---------- */
+    const byId = (id) => versions.find((v) => v.id === id);
+    const viewId = () => (cur === "B" && slotB ? slotB : slotA);
+    const view = () => byId(viewId());
+    const elOf = (id) => {
+      if (!id) return null;
+      let a = els.get(id);
+      if (!a) {
+        a = new Audio(byId(id).url);
+        a.preload = "auto";
+        a.addEventListener("loadedmetadata", () => { if (id === viewId()) paintTime(); });
+        a.addEventListener("ended", () => { if (id === viewId()) { halt(); seek(0); } });
+        els.set(id, a);
+      }
+      return a;
+    };
+    const activeIds = () => [slotA, slotB].filter(Boolean);
+    const mainEl = () => elOf(viewId());
+    const duration = () => {
+      const v = view();
+      const e = mainEl();
+      return (v && v.duration) || (e && isFinite(e.duration) ? e.duration : 0);
+    };
+    const now = () => { const e = mainEl(); return e ? e.currentTime : 0; };
+
+    function applyMix() {
+      const vid = viewId();
+      const A = byId(slotA), B = slotB ? byId(slotB) : null;
+      let ga = 1, gb = 1;
+      if (matchLoud && A && B && A.lufs != null && B.lufs != null) {
+        const lo = Math.min(A.lufs, B.lufs);
+        ga = Math.min(1, 10 ** ((lo - A.lufs) / 20));
+        gb = Math.min(1, 10 ** ((lo - B.lufs) / 20));
+      }
+      for (const id of activeIds()) {
+        const e = elOf(id);
+        e.muted = id !== vid;
+        e.volume = id === slotA ? ga : gb;
+      }
+    }
+
+    function seek(t) {
+      const d = duration();
+      t = Math.max(0, d ? Math.min(t, d) : t);
+      for (const id of activeIds()) elOf(id).currentTime = t;
+      paintTime();
+      draw();
+    }
+
+    async function play() {
+      if (!viewId()) return;
+      applyMix();
+      const t = now();
+      try {
+        await Promise.all(activeIds().map((id) => { const e = elOf(id); e.currentTime = t; return e.play(); }));
+      } catch (_) { toast("Couldn't play that file", true); halt(); return; }
+      playing = true;
+      playBtn.innerHTML = I.pause;
+      playBtn.classList.add("on");
+      tick();
+    }
+    function halt() {
+      playing = false;
+      cancelAnimationFrame(raf);
+      for (const e of els.values()) e.pause();
+      playBtn.innerHTML = I.play;
+      playBtn.classList.remove("on");
+      paintTime();
+      draw();
+    }
+    const toggle = () => (playing ? halt() : play());
+
+    function tick() {
+      cancelAnimationFrame(raf);
+      if (!playing || destroyed) return;
+      const e = mainEl();
+      if (loop.on && loop.start != null && e && e.currentTime >= loop.end) seek(loop.start);
+      // keep the muted twin locked to the audible one
+      const t = now();
+      for (const id of activeIds()) {
+        if (id === viewId()) continue;
+        const o = elOf(id);
+        if (Math.abs(o.currentTime - t) > 0.08) o.currentTime = t;
+      }
+      paintTime();
+      draw();
+      raf = requestAnimationFrame(tick);
+    }
+
+    function paintTime() {
+      curEl.textContent = fmtClock(now());
+      durEl.textContent = fmtClock(duration());
+      if (cmLock == null) cmText.placeholder = `Comment at ${fmtClock(now())} — press Enter`;
+    }
+
+    /* ---------- waveform ---------- */
+    function draw() {
+      const W = canvas.clientWidth, H = canvas.clientHeight;
+      if (!W || !H) return;
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+        canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+      }
+      g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g2.clearRect(0, 0, W, H);
+      const v = view();
+      const dur = duration() || 1;
+      const prog = Math.min(1, now() / dur);
+      const accent = colour("--accent", "#c8402f"), muted = colour("--muted", "#888");
+      const xOf = (t) => (t / dur) * W;
+
+      // loop region (or the one being dragged)
+      const reg = sel ? { start: Math.min(sel.a, sel.b), end: Math.max(sel.a, sel.b), on: true } : loop;
+      if (reg.start != null && reg.end != null) {
+        g2.globalAlpha = reg.on ? 0.22 : 0.1;
+        g2.fillStyle = accent;
+        g2.fillRect(xOf(reg.start), 0, Math.max(2, xOf(reg.end) - xOf(reg.start)), H);
+        g2.globalAlpha = reg.on ? 0.9 : 0.4;
+        g2.fillRect(xOf(reg.start), 0, 2, H);
+        g2.fillRect(xOf(reg.end) - 2, 0, 2, H);
+        g2.globalAlpha = 1;
+      }
+
+      const peaks = v && v.peaks && v.peaks.length ? v.peaks : null;
+      const mid = H / 2;
+      if (peaks) {
+        const bw = W / peaks.length;
+        for (let i = 0; i < peaks.length; i++) {
+          const x = i * bw;
+          const h = Math.max(2, peaks[i] * (H - 10));
+          g2.fillStyle = (x + bw / 2) / W <= prog ? accent : muted;
+          g2.globalAlpha = (x + bw / 2) / W <= prog ? 1 : 0.55;
+          g2.fillRect(x, mid - h / 2, Math.max(1, bw - 1), h);
+        }
+        g2.globalAlpha = 1;
+      } else {
+        g2.fillStyle = muted; g2.globalAlpha = 0.4;
+        g2.fillRect(0, mid - 1, W, 2);
+        g2.fillStyle = accent; g2.globalAlpha = 1;
+        g2.fillRect(0, mid - 1, W * prog, 2);
+      }
+      // playhead
+      g2.fillStyle = colour("--text", "#fff");
+      g2.fillRect(Math.round(W * prog) - 1, 0, 2, H);
+      // hover line
+      if (hoverX != null) { g2.globalAlpha = 0.35; g2.fillRect(hoverX, 0, 1, H); g2.globalAlpha = 1; }
+    }
+
+    function paintMarkers() {
+      const d = duration();
+      const vid = viewId();
+      markersEl.innerHTML = d ? comments.filter((c) => c.audio_id === vid).map((c) => `
+        <button type="button" class="ap-flag ${c.done ? "done" : ""}" data-t="${c.at_seconds}" style="left:${Math.min(100, (c.at_seconds / d) * 100)}%"
+          title="${esc(fmtClock(c.at_seconds))} — ${esc(c.text)}">${I.flag}</button>`).join("") : "";
+    }
+
+    const xToTime = (clientX) => {
+      const r = canvas.getBoundingClientRect();
+      return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * duration();
+    };
+    let dragging = null;
+    waveEl.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest(".ap-flag")) return;
+      dragging = { x0: e.clientX, t0: xToTime(e.clientX), moved: false };
+      e.preventDefault();
+    });
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    function onMove(e) {
+      const r = canvas.getBoundingClientRect();
+      if (dragging) {
+        if (!dragging.moved && Math.abs(e.clientX - dragging.x0) > 4) dragging.moved = true;
+        if (dragging.moved) { sel = { a: dragging.t0, b: xToTime(e.clientX) }; draw(); }
+      }
+      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (inside || dragging) {
+        hoverX = Math.max(0, Math.min(r.width, e.clientX - r.left));
+        tip.hidden = false;
+        tip.textContent = fmtClock(xToTime(e.clientX));
+        tip.style.left = `${hoverX}px`;
+      } else { hoverX = null; tip.hidden = true; }
+      if (!playing) draw();
+    }
+    function onUp(e) {
+      if (!dragging) return;
+      const d = dragging; dragging = null;
+      if (d.moved && sel) {
+        const s = Math.min(sel.a, sel.b), en = Math.max(sel.a, sel.b);
+        sel = null;
+        if (en - s > 0.25) { loop = { start: s, end: en, on: true }; paintLoop(); if (now() < s || now() > en) seek(s); }
+      } else seek(xToTime(e.clientX));
+      draw();
+    }
+    waveEl.addEventListener("mouseleave", () => { hoverX = null; tip.hidden = true; if (!playing) draw(); });
+    markersEl.addEventListener("click", (e) => {
+      const f = e.target.closest(".ap-flag");
+      if (f) { seek(+f.dataset.t); }
+    });
+
+    function paintLoop() {
+      const has = loop.start != null;
+      loopBtn.classList.toggle("on", has && loop.on);
+      loopClear.hidden = !has;
+      loopBtn.title = has ? `Loop ${fmtClock(loop.start)}–${fmtClock(loop.end)} (click to switch on/off)` : "Drag on the waveform to select a region to loop";
+      draw();
+    }
+    loopBtn.addEventListener("click", () => {
+      if (loop.start == null) return toast("Drag across the waveform to choose a region to loop");
+      loop.on = !loop.on; paintLoop();
+    });
+    loopClear.addEventListener("click", () => { loop = { start: null, end: null, on: false }; paintLoop(); });
+
+    new ResizeObserver(() => draw()).observe(waveEl);
+
+    /* ---------- transport ---------- */
+    playBtn.addEventListener("click", toggle);
+    $("#apStart").addEventListener("click", () => seek(loop.on && loop.start != null ? loop.start : 0));
+    const onKey = (e) => {
+      if (destroyed || root.hidden || !root.offsetParent) return;
+      const tag = e.target.tagName;
+      if (/INPUT|TEXTAREA|SELECT|BUTTON/.test(tag) || e.target.isContentEditable) return;
+      if (e.key === " ") { e.preventDefault(); toggle(); }
+      else if ((e.key === "a" || e.key === "A") && slotB) switchTo("A");
+      else if ((e.key === "b" || e.key === "B") && slotB) switchTo("B");
+    };
+    document.addEventListener("keydown", onKey);
+
+    /* ---------- A/B ---------- */
+    function switchTo(which) {
+      if (which === cur || (which === "B" && !slotB)) return;
+      const t = now();
+      cur = which;
+      applyMix();
+      for (const id of activeIds()) elOf(id).currentTime = t;   // twin continues from the same moment
+      paintAB(); paintVersions(); paintStats(); paintComments(); paintMarkers(); paintTime(); draw();
+    }
+
+    function paintAB() {
+      const box = $("#apAB");
+      if (!slotB) { box.hidden = true; return; }
+      const A = byId(slotA), B = byId(slotB);
+      let note = "";
+      if (A.lufs != null && B.lufs != null) {
+        const diff = B.lufs - A.lufs;
+        note = Math.abs(diff) < 0.15 ? "Same loudness"
+          : `${diff > 0 ? "B" : "A"} is ${Math.abs(diff).toFixed(1)} LU louder`;
+      }
+      box.hidden = false;
+      box.innerHTML = `
+        <div class="seg ap-seg">
+          <button type="button" data-ab="A" class="${cur === "A" ? "active" : ""}"><b>A</b> ${esc(A.label)}</button>
+          <button type="button" data-ab="B" class="${cur === "B" ? "active" : ""}"><b>B</b> ${esc(B.label)}</button>
+        </div>
+        <label class="ap-match" title="Turns the louder version down so the comparison isn't biased by volume"><input type="checkbox" id="apMatch" ${matchLoud ? "checked" : ""}> Match loudness</label>
+        <span class="muted ap-ab-note">${esc(note)}</span>
+        <button type="button" class="icon-btn" data-ab-off title="Stop comparing">${I.x}</button>`;
+    }
+    $("#apAB").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ab]");
+      if (b) return switchTo(b.dataset.ab);
+      if (e.target.closest("[data-ab-off]")) setB(null);
+    });
+    $("#apAB").addEventListener("change", (e) => { if (e.target.id === "apMatch") { matchLoud = e.target.checked; applyMix(); } });
+
+    function setB(id) {
+      const wasPlaying = playing, t = now();
+      halt();
+      slotB = id; cur = "A";
+      for (const [vid, e] of els) if (!activeIds().includes(vid)) { e.pause(); }
+      refreshAll();
+      seek(t);
+      if (wasPlaying) play();
+    }
+    function setA(id) {
+      const wasPlaying = playing, t = now();
+      halt();
+      slotA = id; if (slotB === id) slotB = null; cur = "A";
+      refreshAll();
+      seek(t);
+      if (wasPlaying) play();
+    }
+
+    /* ---------- stats ---------- */
+    function paintStats() {
+      const v = view();
+      const box = $("#apStats");
+      if (!v) { box.innerHTML = ""; return; }
+      if (failed.has(v.id) && !v.analysed) { box.innerHTML = `<span class="muted">Waveform and loudness aren't available for this file type in your browser, but it will still play.</span>`; return; }
+      if (analysing.has(v.id) || (!v.analysed && !failed.has(v.id))) { box.innerHTML = `<span class="muted">Analysing loudness…</span>`; return; }
+      box.innerHTML = `
+        <span class="ap-stat"><i>Loudness</i><b>${v.lufs == null ? "–" : v.lufs.toFixed(1)}</b><em>LUFS</em></span>
+        <span class="ap-stat"><i>Peak</i><b>${fmtDb(v.peak_db)}</b><em>dBFS</em></span>
+        <span class="ap-stat"><i>Length</i><b>${fmtClock(v.duration)}</b></span>
+        <span class="ap-stat-note muted">integrated, ITU-R BS.1770-4 · streaming targets are around -14 LUFS</span>`;
+    }
+
+    /* ---------- comments ---------- */
+    function paintComments() {
+      const vid = viewId();
+      const list = comments.filter((c) => c.audio_id === vid);
+      $("#apCmCount").textContent = list.length ? `${list.filter((c) => !c.done).length} open · ${list.length}` : "";
+      $("#apComments").innerHTML = list.map((c) => `
+        <div class="cl-row ap-cm ${c.done ? "done" : ""}" data-id="${c.id}">
+          <input class="cl-check" type="checkbox" data-done ${c.done ? "checked" : ""} aria-label="Fixed">
+          <div class="ap-cm-main"><button type="button" class="ap-cm-time mono" data-seek="${c.at_seconds}">${fmtClock(c.at_seconds)}</button><span class="ap-cm-text">${esc(c.text)}</span></div>
+          <button class="cl-x" type="button" data-del title="Delete comment" aria-label="Delete comment">${I.x}</button>
+        </div>`).join("");
+      paintMarkers();
+    }
+    $("#apComments").addEventListener("click", async (e) => {
+      const row = e.target.closest(".ap-cm");
+      if (!row) return;
+      const id = +row.dataset.id;
+      const sk = e.target.closest("[data-seek]");
+      if (sk) return seek(+sk.dataset.seek);
+      if (e.target.closest("[data-del]")) {
+        await api("DELETE", `/api/comments/${id}`);
+        comments = comments.filter((c) => c.id !== id);
+        paintComments(); onChange();
+      }
+    });
+    $("#apComments").addEventListener("change", async (e) => {
+      if (!e.target.matches("[data-done]")) return;
+      const id = +e.target.closest(".ap-cm").dataset.id;
+      const c = await api("PUT", `/api/comments/${id}`, { done: e.target.checked });
+      Object.assign(comments.find((x) => x.id === id), c);
+      paintComments(); onChange();
+    });
+    cmText.addEventListener("focus", () => { if (cmLock == null) cmLock = now(); cmText.placeholder = `Comment at ${fmtClock(cmLock)}`; });
+    cmText.addEventListener("input", () => { if (cmLock == null) cmLock = now(); });
+    cmText.addEventListener("blur", () => { if (!cmText.value.trim()) { cmLock = null; paintTime(); } });
+    async function addComment() {
+      const text = cmText.value.trim();
+      if (!text) { cmText.focus(); return; }
+      const c = await api("POST", `/api/tracks/${track.id}/comments`, { text, audio_id: viewId(), at_seconds: cmLock ?? now() });
+      comments.push(c);
+      comments.sort((a, b) => a.at_seconds - b.at_seconds || a.id - b.id);
+      cmText.value = ""; cmLock = null;
+      paintComments(); paintTime(); onChange();
+      cmText.focus();
+    }
+    $("#apCmAdd").addEventListener("click", addComment);
+    cmText.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); addComment(); } });
+
+    /* ---------- versions list ---------- */
+    function paintVersions() {
+      $("#apVerCount").textContent = versions.length > 1 ? `${versions.length} versions` : "";
+      $("#apVersions").innerHTML = versions.map((v) => {
+        const meta = [
+          v.lufs != null ? `${v.lufs.toFixed(1)} LUFS` : null,
+          v.peak_db != null ? `peak ${fmtDb(v.peak_db)} dB` : null,
+          v.duration ? fmtClock(v.duration) : null,
+          fmtSize(v.size),
+          timeAgo((v.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10)),
+        ].filter(Boolean).join(" · ");
+        return `
+        <div class="ap-ver ${v.id === slotA ? "is-a" : ""} ${v.id === slotB ? "is-b" : ""}" data-id="${v.id}">
+          <div class="ap-slots">
+            <button type="button" class="ap-slot ${v.id === slotA ? "on" : ""}" data-slot="A" title="Play this version">A</button>
+            ${versions.length > 1 ? `<button type="button" class="ap-slot ${v.id === slotB ? "on" : ""}" data-slot="B" title="Compare this version against A">B</button>` : ""}
+          </div>
+          <div class="ap-ver-main">
+            <input class="ap-ver-label" value="${esc(v.label)}" maxlength="60" aria-label="Version name">
+            <div class="ap-ver-meta">${esc(meta)}</div>
+          </div>
+          <a class="icon-btn" href="${esc(v.url)}" download="${esc(v.original_name || v.label)}" title="Download">${I.dl}</a>
+          <button type="button" class="icon-btn ap-ver-del" data-del title="Delete this version">${I.x}</button>
+        </div>`;
+      }).join("");
+    }
+    $("#apVersions").addEventListener("click", async (e) => {
+      const row = e.target.closest(".ap-ver");
+      if (!row) return;
+      const id = +row.dataset.id;
+      const slot = e.target.closest("[data-slot]");
+      if (slot) {
+        if (slot.dataset.slot === "A") setA(id);
+        else if (id !== slotA) setB(slotB === id ? null : id);
+        return;
+      }
+      if (e.target.closest("[data-del]")) {
+        const v = byId(id);
+        const ok = await askConfirm({
+          title: "Delete this version?",
+          message: `“${v.label}” and its comments will be permanently removed.`,
+          confirmLabel: "Delete version",
+        });
+        if (ok) await removeVersion(id);
+      }
+    });
+    $("#apVersions").addEventListener("change", async (e) => {
+      if (!e.target.classList.contains("ap-ver-label")) return;
+      const id = +e.target.closest(".ap-ver").dataset.id;
+      const label = e.target.value.trim();
+      if (!label) { e.target.value = byId(id).label; return; }
+      const v = await api("PUT", `/api/versions/${id}`, { label });
+      byId(id).label = v.label;
+      paintAB();
+    });
+    $("#apVersions").addEventListener("keydown", (e) => {
+      if (e.target.classList.contains("ap-ver-label") && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
+    });
+
+    async function removeVersion(id) {
+      halt();
+      const res = await api("DELETE", `/api/versions/${id}`);
+      Studio.offerUndo(res);
+      const e = els.get(id); if (e) { e.src = ""; els.delete(id); }
+      versions = versions.filter((v) => v.id !== id);
+      comments = comments.filter((c) => c.audio_id !== id);
+      if (slotB === id) slotB = null;
+      if (slotA === id) { slotA = slotB || (versions.length ? versions[versions.length - 1].id : null); if (slotB === slotA) slotB = null; }
+      cur = "A";
+      refreshAll();
+      onChange();
+    }
+
+    /* ---------- upload + analysis ---------- */
+    async function addFiles(files) {
+      const list = [...files].filter((f) => {
+        if (!(f.type.startsWith("audio/") || AUDIO_RE.test(f.name))) { toast(`${f.name} doesn't look like audio`, true); return false; }
+        if (f.size > MAX_BYTES) { toast(`${f.name} is over 250 MB`, true); return false; }
+        return true;
+      });
+      for (const f of list) {
+        drop.classList.add("busy");
+        drop.querySelector(".ap-drop-msg").textContent = `Uploading ${f.name}…`;
+        try {
+          const fd = new FormData();
+          fd.append("file", f);
+          fd.append("label", f.name.replace(/\.[^.]+$/, "").slice(0, 60));
+          const v = await api("POST", `/api/tracks/${track.id}/versions`, fd);
+          versions.push(v);
+          if (versions.length === 1 || !slotA) slotA = v.id;
+          else { halt(); slotA = v.id; if (slotB === v.id) slotB = null; cur = "A"; }
+          refreshAll();
+          onChange();
+          runAnalysis(v, f);
+        } finally {
+          drop.classList.remove("busy");
+          resetDropMsg();
+        }
+      }
+    }
+    function resetDropMsg() {
+      drop.querySelector(".ap-drop-msg").innerHTML = `<b>Drop audio here</b> or <button type="button" class="linkish" id="apPick">browse</button> — each file becomes a new version`;
+    }
+
+    function runAnalysis(v, file) {
+      if (analysing.has(v.id)) return;
+      analysing.add(v.id);
+      paintStats(); busyNote();
+      queueAnalysis(async () => {
+        try {
+          const buf = file ? await file.arrayBuffer() : await (await fetch(v.url)).arrayBuffer();
+          const r = await analyse(buf);
+          const saved = await api("PUT", `/api/versions/${v.id}`, r);
+          Object.assign(byId(v.id) || {}, saved);
+        } catch (_) {
+          failed.add(v.id);
+        } finally {
+          analysing.delete(v.id);
+          if (!destroyed) { refreshAll(); busyNote(); }
+        }
+      });
+    }
+    function busyNote() {
+      const v = view();
+      busy.hidden = !(v && analysing.has(v.id));
+      busy.textContent = "Analysing…";
+    }
+
+    /* ---------- overall refresh ---------- */
+    function refreshAll() {
+      const has = versions.length > 0;
+      main.hidden = !has;
+      drop.classList.toggle("compact", has);
+      if (has) {
+        if (!byId(slotA)) slotA = versions[versions.length - 1].id;
+        for (const id of activeIds()) elOf(id);
+        applyMix();
+        paintAB(); paintVersions(); paintStats(); paintComments(); paintLoop(); paintTime(); busyNote();
+        requestAnimationFrame(draw);
+      }
+      resetDropMsgIfIdle();
+    }
+    function resetDropMsgIfIdle() { if (!drop.classList.contains("busy")) resetDropMsg(); }
+
+    /* ---------- drop zone ---------- */
+    root.addEventListener("click", (e) => {
+      if (e.target.closest("#apPick")) { e.preventDefault(); e.stopPropagation(); fileIn.click(); }
+    });
+    drop.addEventListener("click", (e) => { if (!e.target.closest("button")) fileIn.click(); });
+    fileIn.addEventListener("change", () => { if (fileIn.files.length) addFiles(fileIn.files); fileIn.value = ""; });
+    root.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); drop.classList.add("over"); } });
+    root.addEventListener("dragleave", (e) => { if (!root.contains(e.relatedTarget)) drop.classList.remove("over"); });
+    root.addEventListener("drop", (e) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault(); drop.classList.remove("over");
+      addFiles(e.dataTransfer.files);
+    });
+
+    /* ---------- start ---------- */
+    refreshAll();
+    // older uploads (or files whose analysis never finished) get analysed once, in the background
+    versions.filter((v) => !v.analysed).forEach((v) => runAnalysis(v, null));
+
+    return {
+      destroy() {
+        destroyed = true;
+        cancelAnimationFrame(raf);
+        document.removeEventListener("keydown", onKey);
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        for (const e of els.values()) { e.pause(); e.src = ""; }
+        els.clear();
+      },
+      stop: halt,
+      /* called when the tab becomes visible so the canvas can size itself */
+      show() { requestAnimationFrame(() => { draw(); paintMarkers(); }); },
+      get count() { return versions.length; },
+    };
+  }
+
+  Studio.audioPanel = audioPanel;
+})();

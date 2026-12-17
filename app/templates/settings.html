@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Settings · Studio Portal{% endblock %}
+
+{% block content %}
+<div class="page">
+  <h1 class="page-title">Settings</h1>
+  <p class="page-sub">Customise how the portal looks and how your project board is laid out.</p>
+
+  <div class="settings-tabs" role="tablist">
+    <button class="tab active" data-tab="appearance">{{ icon('palette', 16) }} Appearance</button>
+    <button class="tab" data-tab="stages">{{ icon('layers', 16) }} Project stages</button>
+    <button class="tab" data-tab="templates">{{ icon('check', 16) }} Checklist templates</button>
+    <button class="tab" data-tab="plugins">{{ icon('sliders', 16) }} Plug-in catalogue</button>
+    <button class="tab" data-tab="backup">{{ icon('folder', 16) }} Backup &amp; export</button>
+  </div>
+
+  {# ============================ APPEARANCE ============================ #}
+  <section class="tab-panel stack" id="tab-appearance">
+    <div class="card">
+      <h2>Theme</h2>
+      <p class="desc">Pick a starting point. Changes preview instantly; press <b>Save</b> to keep them.</p>
+      <div class="preset-grid" id="presets">
+        {% for id, p in presets.items() %}
+        <button class="preset" type="button" data-preset="{{ id }}">
+          <div class="sw">
+            {% for k in ['sidebar', 'panel', 'panel2', 'text', 'accent'] %}<i style="background:{{ p[k] }}"></i>{% endfor %}
+          </div>
+          <div class="nm">{{ p.name }}</div>
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Colours</h2>
+      <p class="desc">Fine-tune any colour on top of the theme. The ↺ button puts a colour back to the theme's value.</p>
+      <div class="colour-grid" id="colours">
+        {% for key, label in colour_keys.items() %}
+        <div class="colour-row" data-key="{{ key }}">
+          <input type="color" aria-label="{{ label }}">
+          <span class="nm">{{ label }}</span>
+          <code></code>
+          <button class="icon-btn reset" type="button" title="Reset to theme colour">↺</button>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Shape &amp; size</h2>
+      <p class="desc">Corner roundness, text size and how tightly things are packed.</p>
+      <div class="range-row"><span>Corner radius</span><input type="range" id="radius" min="0" max="20" step="1"><output id="radiusOut"></output></div>
+      <div class="range-row"><span>Text size</span><input type="range" id="fontScale" min="0.8" max="1.3" step="0.05"><output id="fontScaleOut"></output></div>
+      <div class="range-row"><span>Density</span>
+        <div class="seg" id="density">
+          <button type="button" data-v="compact">Compact</button>
+          <button type="button" data-v="comfortable">Comfortable</button>
+          <button type="button" data-v="spacious">Spacious</button>
+        </div><span></span>
+      </div>
+    </div>
+
+    <div class="save-bar">
+      <button class="btn primary" id="saveTheme">{{ icon('check', 16) }} Save appearance</button>
+      <button class="btn" id="discardTheme">Discard changes</button>
+      <button class="btn ghost danger" id="resetTheme">Reset to default</button>
+    </div>
+  </section>
+
+  {# ============================ STAGES ============================ #}
+  <section class="tab-panel" id="tab-stages" hidden>
+    <div class="card">
+      <h2>Project stages</h2>
+      <p class="desc">These are the columns on your project board (Idea → Recording → Mix → …). Drag to reorder; the <b>last</b> stage counts as “complete” for project progress. Deleting a stage moves its tracks into the first remaining stage.</p>
+      <div id="stageList">
+        {% for s in stages %}
+        <div class="stage-row" data-id="{{ s.id }}">
+          <span class="handle" title="Drag to reorder">{{ icon('grip', 18) }}</span>
+          <input type="color" value="{{ s.colour }}" aria-label="Colour">
+          <input class="input" value="{{ s.name }}" maxlength="40" aria-label="Stage name">
+          <button class="icon-btn" data-del title="Delete stage">{{ icon('trash', 16) }}</button>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="row" style="margin-top:1rem;align-items:center">
+        <input class="input" id="newStageName" placeholder="New stage name, e.g. Arrangement" maxlength="40" style="flex:1">
+        <input type="color" id="newStageColour" value="#8a8a90" style="flex:0 0 2.4rem">
+        <button class="btn primary" id="addStage" style="flex:0 0 auto">{{ icon('plus', 16) }} Add stage</button>
+      </div>
+    </div>
+  </section>
+
+  {# ============================ CHECKLIST TEMPLATES ============================ #}
+  <section class="tab-panel" id="tab-templates" hidden>
+    <div class="card">
+      <h2>Checklist templates</h2>
+      <p class="desc">Reusable to-do lists for tracks (mix, master, artwork, release…). In a track's <b>Checklist</b> tab, choose a template to add its items. Write one item per line.</p>
+      <div id="tplList"><div class="empty">Loading…</div></div>
+      <div style="margin-top:1rem"><button class="btn primary" id="tplAdd">{{ icon('plus', 16) }} New template</button></div>
+    </div>
+  </section>
+
+  {# ============================ PLUG-INS ============================ #}
+  <section class="tab-panel stack" id="tab-plugins" hidden>
+    <div class="card">
+      <h2>Import from Cubase</h2>
+      <p class="desc">Upload the Cubase <b>Plug-in report.txt</b> and you'll see exactly what would change before anything is saved. New plug-ins are added; existing ones only have their version/path refreshed, so your notes, tags, ratings and images are never overwritten; ones that vanish are flagged “Missing”, never deleted. You currently have <b>{{ plugin_total }}</b> plug-ins in the catalogue.</p>
+      <div class="file-picker">
+        <input type="file" id="reportFile" accept=".txt,text/plain" hidden>
+        <button class="btn" type="button" id="pickReport">{{ icon('folder', 16) }} Choose file</button>
+        <span class="file-name muted" id="reportFileName">No file chosen</span>
+        <button class="btn primary" type="button" id="importBtn">{{ icon('upload', 16) }} Preview changes</button>
+      </div>
+      <div class="import-preview" id="importPreview" hidden></div>
+      <p id="importResult" class="muted" style="margin-bottom:0"></p>
+    </div>
+    <div class="card">
+      <h2>Function tags</h2>
+      <p class="desc">Rebuilds tags like <i>compressor</i>, <i>reverb</i>, <i>synth</i> from each plug-in's name, vendor and Cubase category. Hand-written custom tags are kept; standard auto-tags are refreshed.</p>
+      <button class="btn" id="retagBtn">Rebuild auto-tags</button>
+      <span id="retagResult" class="muted" style="margin-left:.75rem"></span>
+    </div>
+  </section>
+
+  {# ============================ BACKUP ============================ #}
+  <section class="tab-panel stack" id="tab-backup" hidden>
+    <div class="card" id="autoCard">
+      <h2>Automatic backups</h2>
+      <p class="desc">A full backup (database, plug-in images, audio versions and artwork) is made on a schedule while the portal is running. If the portal was switched off at the scheduled time, it catches up the next time it starts. Older ones are removed automatically.</p>
+      <label class="check-row"><input type="checkbox" id="abEnabled"> <span>Back up automatically</span></label>
+      <div class="row" style="margin-top:.9rem;align-items:flex-end;flex-wrap:wrap">
+        <label class="field" style="flex:0 0 9rem"><span class="lbl">How often</span>
+          <select class="input" id="abEvery"><option value="daily">Every day</option><option value="weekly">Every week</option></select></label>
+        <label class="field" id="abWeekdayField" style="flex:0 0 9rem"><span class="lbl">On</span>
+          <select class="input" id="abWeekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+        <label class="field" style="flex:0 0 7rem"><span class="lbl">At</span><select class="input" id="abHour"></select></label>
+        <label class="field" style="flex:0 0 7rem"><span class="lbl">Keep last</span><input class="input" type="number" id="abKeep" min="1" max="60"></label>
+      </div>
+      <label class="field"><span class="lbl">Folder (optional)</span>
+        <input class="input" id="abFolder" placeholder="" autocomplete="off">
+        <span class="muted" style="font-size:.8rem">Leave empty to use the default. Use a full path to put copies on another drive, e.g. <code>/mnt/backup</code> or <code>D:\Backups</code>.</span></label>
+      <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+        <button class="btn primary" id="abSave">Save</button>
+        <button class="btn" id="abRun">Back up now</button>
+        <span class="muted" id="abStatus"></span>
+      </div>
+      <h3 style="margin:1.4rem 0 .4rem;font-size:.95rem">Saved backups</h3>
+      <ul class="plain-list" id="abFiles"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Recently deleted</h2>
+      <p class="desc">Things you delete are kept here for 14 days, so a mistake can be undone. Restoring puts everything back, including audio files and images.</p>
+      <ul class="plain-list" id="trashList"><li class="muted">Loading…</li></ul>
+    </div>
+
+    <div class="card">
+      <h2>Export</h2>
+      <p class="desc">Take your data out as spreadsheets (CSV) or JSON. Plug-in exports never include licence serial numbers.</p>
+      <div class="export-grid">
+        <div><b>Plug-ins</b>
+          <div class="btn-row"><a class="btn" href="/api/export/plugins.csv">CSV</a><a class="btn" href="/api/export/plugins.json">JSON</a></div></div>
+        <div><b>Tracks</b> <span class="muted">(with time logged, plug-ins used)</span>
+          <div class="btn-row"><a class="btn" href="/api/export/tracks.csv">CSV</a><a class="btn" href="/api/export/tracks.json">JSON</a></div></div>
+        <div><b>Everything</b> <span class="muted">(projects, tracks, plug-ins, collections)</span>
+          <div class="btn-row"><a class="btn" href="/api/export/everything.json">JSON</a></div></div>
+        <div><b>Printable plug-in list</b>
+          <div class="btn-row"><a class="btn" href="/plugins/print?group=vendor" target="_blank" rel="noopener">By vendor</a><a class="btn" href="/plugins/print?group=function" target="_blank" rel="noopener">By function</a></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Download backup</h2>
+      <p class="desc">Downloads a zip of your database plus plug-in images, audio versions and project artwork. Keep a copy somewhere safe (another drive or cloud).</p>
+      <a class="btn primary" id="downloadBackup" href="{{ url_for('core.backup_download') }}">{{ icon('upload', 16) }} Download backup</a>
+    </div>
+    <div class="card">
+      <h2>Restore backup</h2>
+      <p class="desc">Replaces the current data with a previously downloaded backup zip. A safety copy of whatever you have now is kept under <code>instance/backups/</code> first.</p>
+      <div class="file-picker">
+        <input type="file" id="restoreFile" accept=".zip,application/zip" hidden>
+        <button class="btn" type="button" id="pickRestore">{{ icon('folder', 16) }} Choose backup zip</button>
+        <span class="file-name muted" id="restoreFileName">No file chosen</span>
+        <button class="btn danger solid" type="button" id="restoreBtn">Restore</button>
+      </div>
+      <p id="restoreResult" class="muted" style="margin-bottom:0;margin-top:.75rem"></p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.THEME = {{ {'presets': presets, 'keys': colour_keys, 'current': appearance.appearance}|tojson }};
+</script>
+<script src="{{ url_for('static', filename='vendor/Sortable.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/settings.js') }}"></script>
+{% endblock %}

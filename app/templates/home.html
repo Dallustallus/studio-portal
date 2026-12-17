@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block content %}
+<div class="page">
+  <h1 class="page-title">Studio Portal</h1>
+  <p class="page-sub">Your music production hub — projects, tracks and plug-ins.</p>
+
+  <div class="stat-grid">
+    {% for s in stages %}
+    <a class="stat" href="{{ url_for('projects.board') }}"><div class="n">{{ s.n }}</div><div class="l"><i style="background:{{ s.colour }}"></i>{{ s.name }}</div></a>
+    {% endfor %}
+  </div>
+
+  <div class="two-col">
+    <div class="card">
+      <h2>Coming up</h2>
+      <p class="desc">Unfinished tracks with a due date.</p>
+      {% if due %}
+      <ul class="list-plain">
+        {% for t in due %}
+        <li><a class="grow ellipsis" href="{{ url_for('projects.board', project_id=t.project_id) if t.project_id else url_for('projects.board') }}">{{ t.title }}<span class="muted"> · {{ t.project or 'No project' }}</span></a>
+          <span class="mono muted">{{ t.due_date }}</span></li>
+        {% endfor %}
+      </ul>
+      {% else %}<div class="empty">Nothing due. Add due dates to tracks to see them here.</div>{% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Plug-in catalogue</h2>
+      <p class="desc">{{ plugin_counts.total or 0 }} plug-ins — {{ plugin_counts.effects or 0 }} effects, {{ plugin_counts.instruments or 0 }} instruments, {{ plugin_counts.favourites or 0 }} favourites.</p>
+      {% if attention and (attention.failed or attention.renewals or attention.missing) %}
+      <ul class="attn">
+        {% if attention.failed %}<li><a href="{{ url_for('plugintools.reports_page') }}#failed"><b>{{ attention.failed }}</b> marked as not working</a></li>{% endif %}
+        {% if attention.renewals %}<li><a href="{{ url_for('plugintools.reports_page') }}#licences"><b>{{ attention.renewals }}</b> licence renewal{{ '' if attention.renewals == 1 else 's' }} due soon</a></li>{% endif %}
+        {% if attention.missing %}<li><a href="{{ url_for('plugins.catalogue', review='missing') }}"><b>{{ attention.missing }}</b> missing from your latest Cubase report</a></li>{% endif %}
+      </ul>
+      {% endif %}
+      {% if plugin_counts.total %}
+        <a class="btn" href="{{ url_for('plugins.catalogue') }}">{{ icon('sliders', 16) }} Browse catalogue</a>
+      {% else %}
+        <a class="btn primary" href="{{ url_for('core.settings') }}#plugins">{{ icon('upload', 16) }} Import your Cubase report</a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

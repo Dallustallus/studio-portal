@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Loudness self-test · Studio Portal</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; background: #111; color: #ddd; margin: 2rem auto; max-width: 52rem; padding: 0 1rem; }
+  h1 { font-size: 1.3rem; } table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  td, th { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #333; }
+  .ok { color: #5fd38d; font-weight: 700; } .bad { color: #ff6b6b; font-weight: 700; } .mono { font-family: monospace; }
+  #summary { font-size: 1.1rem; font-weight: 700; margin: 1rem 0; }
+</style></head>
+<body>
+<h1>Loudness self-test</h1>
+<p>Checks the loudness meter (<code>loudness.js</code>) against the published ITU-R BS.1770-4 filter coefficients and the EBU Tech 3341
+compliance signals. Every row should say PASS. Tolerance is ±0.1 LU, as in the EBU tests.</p>
+<div id="summary">Running…</div>
+<table><thead><tr><th>Test</th><th>Expected</th><th>Measured</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<script src="/static/js/loudness.js"></script>
+<script>
+const rows = document.getElementById("rows");
+let fails = 0, total = 0;
+function row(name, expected, measured, ok) {
+  total++; if (!ok) fails++;
+  rows.insertAdjacentHTML("beforeend", `<tr><td>${name}</td><td class="mono">${expected}</td><td class="mono">${measured}</td><td class="${ok ? "ok" : "bad"}">${ok ? "PASS" : "FAIL"}</td></tr>`);
+}
+const db = (x) => 10 ** (x / 20);
+/* stereo sine, list of [seconds, dBFS] segments (null = silence) */
+function sine(fs, freq, segments, channels = 2, onlyChannel = null) {
+  const n = segments.reduce((a, [s]) => a + Math.round(s * fs), 0);
+  const chans = Array.from({ length: channels }, () => new Float32Array(n));
+  let i = 0;
+  for (const [sec, level] of segments) {
+    const len = Math.round(sec * fs), amp = level == null ? 0 : db(level);
+    for (let k = 0; k < len; k++, i++) {
+      const v = amp * Math.sin(2 * Math.PI * freq * i / fs);
+      for (let c = 0; c < channels; c++) if (onlyChannel == null || onlyChannel === c) chans[c][i] = v;
+    }
+  }
+  return chans;
+}
+async function run() {
+  /* 1. coefficients: BS.1770-4, tables 1 and 2 (48 kHz) */
+  const c = Loudness.kCoefficients(48000);
+  const ref = { b0: 1.53512485958697, b1: -2.69169618940638, b2: 1.19839281085285, a1: -1.69065929318241, a2: 0.73248077421585 };
+  for (const k of Object.keys(ref)) row(`48 kHz stage 1 ${k}`, ref[k].toFixed(11), c.s1[k].toFixed(11), Math.abs(c.s1[k] - ref[k]) < 1e-9);
+  row("48 kHz stage 2 a1", "-1.99004745483", c.s2.a1.toFixed(11), Math.abs(c.s2.a1 + 1.99004745483398) < 1e-9);
+  row("48 kHz stage 2 a2", "0.99007225037", c.s2.a2.toFixed(11), Math.abs(c.s2.a2 - 0.99007225036621) < 1e-9);
+
+  /* 2. EBU Tech 3341 signals (1 kHz stereo sine, 48 kHz) */
+  const ebu = [
+    ["Tech 3341 case 1: -23 dBFS for 20 s", [[20, -23]], -23.0],
+    ["Tech 3341 case 2: -33 dBFS for 20 s", [[20, -33]], -33.0],
+    ["Tech 3341 case 3: -36 / -23 / -36 (relative gate)", [[10, -36], [60, -23], [10, -36]], -23.0],
+    ["Tech 3341 case 4: -72 / -36 / -23 / -36 / -72 (both gates)", [[10, -72], [10, -36], [60, -23], [10, -36], [10, -72]], -23.0],
+    ["Tech 3341 case 5: -26 / -20 / -26", [[20, -26], [20, -20], [20, -26]], -23.0],
+  ];
+  for (const [name, segs, want] of ebu) {
+    const r = await Loudness.measure(sine(48000, 1000, segs), 48000);
+    row(name, want.toFixed(1) + " LUFS", r.lufs == null ? "none" : r.lufs.toFixed(2) + " LUFS", r.lufs != null && Math.abs(r.lufs - want) <= 0.1);
+  }
+
+  /* 3. other sample rates give the same answer */
+  for (const fs of [22050, 32000, 44100, 88200, 96000, 192000]) {
+    const r = await Loudness.measure(sine(fs, 1000, [[12, -23]]), fs);
+    row(`1 kHz -23 dBFS at ${fs} Hz`, "-23.0 LUFS", r.lufs.toFixed(2) + " LUFS", Math.abs(r.lufs + 23) <= 0.1);
+  }
+
+  /* 4. weighting is the same across sample rates (100 Hz, 5 kHz) */
+  for (const f of [100, 5000]) {
+    const base = (await Loudness.measure(sine(48000, f, [[12, -23]]), 48000)).lufs;
+    for (const fs of [44100, 96000]) {
+      const r = (await Loudness.measure(sine(fs, f, [[12, -23]]), fs)).lufs;
+      row(`${f} Hz at ${fs} vs 48000`, base.toFixed(2) + " LUFS", r.toFixed(2) + " LUFS", Math.abs(r - base) <= 0.1);
+    }
+  }
+
+  /* 5. channel handling */
+  const mono = (await Loudness.measure(sine(48000, 1000, [[12, -23]], 1), 48000)).lufs;
+  row("mono file reads 3 LU below the same level on both channels", "-26.0 LUFS", mono.toFixed(2) + " LUFS", Math.abs(mono + 26.0) <= 0.1);
+  const surr = (await Loudness.measure(sine(48000, 1000, [[12, -23]], 6, 4), 48000)).lufs;
+  row("5.1: left surround alone gets the 1.41 weight", "-24.5 LUFS", surr.toFixed(2) + " LUFS", Math.abs(surr + 24.5) <= 0.1);
+  const lfe = (await Loudness.measure(sine(48000, 60, [[12, -10]], 6, 3), 48000)).lufs;
+  row("5.1: LFE alone is ignored", "none", lfe == null ? "none" : lfe.toFixed(2), lfe == null);
+  const sil = (await Loudness.measure(sine(48000, 1000, [[5, null]]), 48000)).lufs;
+  row("digital silence", "none", sil == null ? "none" : sil.toFixed(2), sil == null);
+  const tiny = (await Loudness.measure(sine(48000, 1000, [[0.2, -10]]), 48000)).lufs;
+  row("shorter than one 400 ms block", "none", tiny == null ? "none" : tiny.toFixed(2), tiny == null);
+
+  const s = document.getElementById("summary");
+  s.textContent = fails ? `${fails} of ${total} checks FAILED` : `All ${total} checks passed`;
+  s.className = fails ? "bad" : "ok";
+}
+run();
+</script></body></html>

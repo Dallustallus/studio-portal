@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ project.name if project else 'All Tracks' }} · Studio Portal{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/board.css') }}">{% endblock %}
+
+{% block content %}
+<div class="page-fill">
+  <div class="board-toolbar">
+    <h1 class="board-title">
+      {% if project and project.cover_url %}
+        <img class="board-cover" src="{{ project.cover_url }}" alt="">
+      {% else %}
+        <i class="dot" style="background:{{ project.colour if project else 'var(--accent)' }}"></i>
+      {% endif %}
+      <span>{{ project.name if project else 'All Tracks' }}</span>
+      <span class="pill" id="trackCount">…</span>
+    </h1>
+    {% if project %}
+      <span class="muted ellipsis">{{ project.type }}{% if project.artist %} · {{ project.artist }}{% endif %}</span>
+      {% if project.archived %}<span class="chip warn-chip">Archived</span>{% endif %}
+      {% if project.release_date %}<span class="chip" title="Release date{% if project.upc %} · UPC {{ project.upc }}{% endif %}">{{ icon('calendar', 12) }} {{ project.release_date }}</span>{% endif %}
+      <button class="icon-btn" id="editProject" title="Edit project">{{ icon('pencil', 16) }}</button>
+    {% endif %}
+    <button class="chip chip-btn warn-chip" id="overdueCount" type="button" hidden title="Show the calendar"></button>
+    <span class="chip" id="timeTotal" hidden title="Total time logged on these tracks"></span>
+    <span class="grow"></span>
+    <div class="seg view-seg" role="group" aria-label="View">
+      <button type="button" data-view="board" title="Board">{{ icon('board', 15) }} Board</button>
+      <button type="button" data-view="calendar" title="Calendar of due dates">{{ icon('calendar', 15) }} Calendar</button>
+    </div>
+    <label class="search">{{ icon('search', 16) }}<input id="boardSearch" placeholder="Search tracks…  ( / )" autocomplete="off"></label>
+    <a class="icon-btn" href="{{ url_for('core.settings') }}#stages" title="Edit stages">{{ icon('layers', 18) }}</a>
+    <button class="btn primary" id="newTrack">{{ icon('plus', 16) }} New Track</button>
+  </div>
+  <div class="board" id="board"><div class="empty">Loading…</div></div>
+  <div class="calendar" id="calendar" hidden></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.BOARD = {{ {'projectId': project.id if project else None, 'project': project}|tojson }};</script>
+<script src="{{ url_for('static', filename='vendor/Sortable.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/loudness.js') }}"></script>
+<script src="{{ url_for('static', filename='js/audio-panel.js') }}"></script>
+<script src="{{ url_for('static', filename='js/track-modal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/board.js') }}"></script>
+{% endblock %}
