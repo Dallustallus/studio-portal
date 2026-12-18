@@ -243,6 +243,56 @@
     $("#retagResult").textContent = msg + ".";
   });
 
+  /* ---------------- data folder ---------------- */
+  const paintDataFolder = (st) => {
+    $("#dfCurrent").value = st.current || "";
+    $("#dfPreferred").value = st.preferred || "";
+    $("#dfDefault").textContent = st.default || "";
+    let note = "";
+    if (st.env_override) note = "STUDIO_INSTANCE is set in the environment — it overrides the saved preference until you unset it.";
+    else if (st.pending) note = `Restart the app to switch to: ${st.pending}`;
+    else if (st.preferred) note = "This folder is already in use (or will be on the next clean start).";
+    else note = "Using the default location.";
+    $("#dfNote").textContent = note;
+  };
+  const loadDataFolder = () => api("GET", "/api/data-folder").then(paintDataFolder);
+  $("#dfCopy").addEventListener("click", async () => {
+    const p = $("#dfCurrent").value;
+    if (!p) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(p);
+      else {
+        const ta = document.createElement("textarea");
+        ta.value = p; document.body.appendChild(ta); ta.select();
+        document.execCommand("copy"); ta.remove();
+      }
+      toast("Path copied");
+    } catch (_) { toast("Couldn't copy", true); }
+  });
+  $("#dfSave").addEventListener("click", async () => {
+    const path = $("#dfPreferred").value.trim() || null;
+    paintDataFolder(await api("PUT", "/api/data-folder", { path }));
+    toast(path ? "Saved — restart to use that folder" : "Cleared — restart to use the default");
+  });
+  $("#dfClear").addEventListener("click", async () => {
+    $("#dfPreferred").value = "";
+    paintDataFolder(await api("PUT", "/api/data-folder", { path: null }));
+    toast("Cleared — restart to use the default");
+  });
+  Studio.desktop((d) => {
+    $("#dfBrowse").hidden = false;
+    $("#dfReveal").hidden = false;
+    $("#dfBrowse").addEventListener("click", () => {
+      d.choose_folder().then((p) => { if (p) $("#dfPreferred").value = p; });
+    });
+    $("#dfReveal").addEventListener("click", () => {
+      const p = $("#dfCurrent").value.trim();
+      if (!p) return toast("No folder", true);
+      d.reveal(p).then((r) => { if (r && !r.ok) toast(r.error || "Couldn't open that", true); });
+    });
+  });
+  loadDataFolder();
+
   /* ---------------- automatic backups, recycle bin ---------------- */
   const ab = { enabled: $("#abEnabled"), every: $("#abEvery"), weekday: $("#abWeekday"), hour: $("#abHour"), keep: $("#abKeep"), folder: $("#abFolder") };
   ab.hour.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, "0")}:00</option>`).join("");

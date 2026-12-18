@@ -125,6 +125,28 @@
 
   {# ============================ BACKUP ============================ #}
   <section class="tab-panel stack" id="tab-backup" hidden>
+    <div class="card" id="dataFolderCard">
+      <h2>Data folder</h2>
+      <p class="desc">Database, uploads and backups live here. Changing the folder is remembered for the <b>next</b> launch — restart the app (or Quit from the tray) to switch. It does not move your existing files; copy or restore a backup if you need the same data in the new place.</p>
+      <label class="field"><span class="lbl">In use now</span>
+        <div class="file-picker" style="margin:0">
+          <input class="input" id="dfCurrent" readonly spellcheck="false" style="flex:1">
+          <button class="btn" type="button" id="dfCopy" title="Copy path">Copy</button>
+          <button class="btn" type="button" id="dfReveal" hidden>{{ icon('folder', 16) }} Show in Explorer</button>
+        </div></label>
+      <label class="field"><span class="lbl">Use next time</span>
+        <div class="file-picker" style="margin:0">
+          <input class="input" id="dfPreferred" placeholder="Default (see below)" spellcheck="false" style="flex:1" autocomplete="off">
+          <button class="btn" type="button" id="dfBrowse" hidden>{{ icon('folder', 16) }} Browse</button>
+        </div>
+        <span class="muted" style="font-size:.8rem">Leave empty for the default: <code id="dfDefault"></code>. Preference is stored in <code>%APPDATA%\StudioPortal\launcher.json</code> (not inside the data folder).</span></label>
+      <p class="muted" id="dfNote" style="margin:.4rem 0 0"></p>
+      <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:.9rem">
+        <button class="btn primary" id="dfSave">Save for next launch</button>
+        <button class="btn ghost" id="dfClear">Use default</button>
+      </div>
+    </div>
+
     <div class="card" id="autoCard">
       <h2>Automatic backups</h2>
       <p class="desc">A full backup (database, plug-in images, audio versions and artwork) is made on a schedule while the portal is running. If the portal was switched off at the scheduled time, it catches up the next time it starts. Older ones are removed automatically.</p>

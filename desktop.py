@@ -52,14 +52,13 @@ def _icon_path() -> Path | None:
 
 
 def _data_dir() -> Path:
-    env = os.environ.get("STUDIO_INSTANCE")
-    if env:
-        return Path(env)
-    if not getattr(sys, "frozen", False):
-        local = Path(__file__).resolve().parent / "instance"
-        if local.is_dir():
-            return local
-    return Path(os.environ.get("APPDATA") or Path.home()) / "StudioPortal"
+    # Shared rules with create_app / Settings (env → launcher.json → ./instance → default).
+    if str(_bundle_root()) not in sys.path:
+        sys.path.insert(0, str(_bundle_root()))
+    from app.launcher import resolve_instance
+
+    path, _src = resolve_instance()
+    return Path(path)
 
 
 def _pick_port() -> int:

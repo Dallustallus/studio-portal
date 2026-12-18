@@ -16,14 +16,12 @@ def _package_root() -> Path:
 
 
 def create_app(test_config=None) -> Flask:
+    from . import launcher
+
     root = _package_root()
     # Writable data never lives inside a frozen bundle.
-    default_instance = (
-        Path(os.environ.get("APPDATA") or Path.home()) / "StudioPortal"
-        if getattr(sys, "frozen", False)
-        else root / "instance"
-    )
-    instance = Path(os.environ.get("STUDIO_INSTANCE", default_instance))
+    instance, _src = launcher.resolve_instance()
+    instance = Path(instance)
     instance.mkdir(parents=True, exist_ok=True)
 
     app = Flask(

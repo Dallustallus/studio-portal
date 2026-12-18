@@ -69,6 +69,38 @@ def appearance_reset():
     return jsonify(themes.resolve(themes.DEFAULT_APPEARANCE))
 
 
+# ------------------------------------------------------------- data folder
+@bp.get("/api/data-folder")
+def data_folder_get():
+    from .. import launcher
+
+    return jsonify(launcher.data_folder_status(Path(current_app.instance_path)))
+
+
+@bp.put("/api/data-folder")
+def data_folder_put():
+    """Remember a data folder for the *next* launch. Does not switch the live database."""
+    from .. import launcher
+
+    d = request.get_json(silent=True) or {}
+    if "path" not in d:
+        return jsonify(error="Send {path: \"...\"} or {path: null} to clear."), 400
+    raw = d.get("path")
+    if raw is None or str(raw).strip() == "":
+        launcher.write_preferred_instance(None)
+    else:
+        path = Path(str(raw).strip()).expanduser()
+        # Allow a new empty folder; require an existing directory otherwise.
+        if path.exists() and not path.is_dir():
+            return jsonify(error="That path is a file, not a folder."), 400
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            return jsonify(error=str(e)), 400
+        launcher.write_preferred_instance(str(path))
+    return jsonify(launcher.data_folder_status(Path(current_app.instance_path)) | {"ok": True})
+
+
 # --------------------------------------------------------------- backup API
 @bp.get("/api/backup")
 def backup_download():
