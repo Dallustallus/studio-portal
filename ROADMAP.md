@@ -84,7 +84,7 @@ The same Flask app, shown in a native window instead of a browser tab, with acce
 | ✅ | **Native file dialogs** | `.cpr`, Cubase report `.txt`, auto-backup folder, bulk screenshot folder (browser file inputs remain as fallback). |
 | ✅ | **Per-user data folder** | `./instance` if present, else `%APPDATA%\StudioPortal`; first empty dir can import an old `instance/`. |
 | ✅ | **Packaging** | PyInstaller onedir via `build-desktop.ps1` → `dist\StudioPortal\StudioPortal.exe`. Icon / start-with-Windows / installer UI later. |
-| ⬜ | **Cubase integration ideas** | Watch the project folder for saves, auto-refresh the plug-in report, list the plug-ins a `.cpr` uses (if readable). Needs a separate design discussion. |
+| 🚧 | **Cubase integration** | Track modal: button row (Choose / Refresh date / Open / Show in Explorer). **`.cpr` spike (done):** files are RIF2/NUND; some plug-in names appear as plain strings (e.g. `ValhallaShimmer`, `FX 01-ValhallaShimmer`) and occasional JSON (`Serum2` / Xfer); many Waves/UAD hits are false positives inside preset XML; BPM/key not trivially readable (`MusicalTempo` is typed binary). Full “plug-ins used in this project” needs a careful string/heuristic extractor, not a full format parser. Still open: folder watch, report re-import shortcut. |
 
 ---
 

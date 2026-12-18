@@ -92,12 +92,18 @@
               <label class="field" style="flex:2.2"><span class="lbl">File path</span><input class="input" name="cubase_path" value="${esc(t.cubase_path)}" placeholder="D:\\Music\\Neon Provenance\\Midnight v3.cpr" spellcheck="false"></label>
               <label class="field"><span class="lbl">Last saved</span><input class="input" type="date" name="cubase_modified" value="${esc(t.cubase_modified)}" ${t.cubase_auto ? "readonly" : ""}></label>
             </div>
-            <div class="tm-hint" style="margin:-.35rem 0 var(--gap)">
+            <div class="cubase-actions">
               <input type="file" id="cbFile" accept=".cpr" hidden>
-              <button type="button" class="linkish" id="cbPick">Choose the .cpr file</button> to read its saved date
-              (the file isn’t uploaded)${t.cubase_auto ? ` · <span class="ok-text">date is read from disk automatically</span>` : ""}.
-              <span id="cbDesk" hidden> · <button type="button" class="linkish" id="cbOpen">Open in Cubase</button> · <button type="button" class="linkish" id="cbReveal">Show in Explorer</button></span>
+              <button type="button" class="btn sm" id="cbPick">Choose .cpr</button>
+              <button type="button" class="btn sm" id="cbRefresh" title="Re-read the last-saved date from the file">Refresh date</button>
+              <span id="cbDesk" hidden>
+                <button type="button" class="btn sm" id="cbOpen">Open in Cubase</button>
+                <button type="button" class="btn sm" id="cbReveal">Show in Explorer</button>
+              </span>
             </div>
+            <div class="tm-hint cubase-hint">${t.cubase_auto
+              ? `<span class="ok-text">Last saved is read from the file on disk</span>`
+              : `Choose the .cpr to set the path and date (the file isn’t uploaded)`}</div>
 
             <label class="field" style="margin:0"><span class="lbl">Notes</span><textarea class="input" name="notes" rows="4" placeholder="Optional notes…">${esc(t.notes)}</textarea></label>
           </section>
@@ -245,17 +251,30 @@
 
     /* ---------------- cubase file helper ---------------- */
     const cbFile = $("#cbFile");
+    const setCubaseDate = (iso, fromDisk) => {
+      const el = field("cubase_modified");
+      if (iso) el.value = iso;
+      if (fromDisk) { el.readOnly = true; $(".cubase-hint").innerHTML = `<span class="ok-text">Last saved is read from the file on disk</span>`; }
+    };
+    const refreshCubaseDate = async () => {
+      const p = field("cubase_path").value.trim();
+      if (!p) return toast("No file path set", true);
+      const r = await api("GET", `/api/cubase-mtime?path=${encodeURIComponent(p)}`);
+      if (!r.exists) return toast("File not found at that path", true);
+      setCubaseDate(r.modified, true);
+      toast(`Last saved ${new Date(r.modified + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`);
+    };
     $("#cbPick").addEventListener("click", () => {
       const d = Studio.desktopApi();
       if (!d) { cbFile.click(); return; }
-      // desktop app: native dialog gives the full path, so the date can be read from disk
       d.choose_file("cpr").then((r) => {
         if (!r) return;
         field("cubase_path").value = r.path;
-        if (!field("cubase_modified").readOnly && r.modified) field("cubase_modified").value = r.modified;
+        setCubaseDate(r.modified, true);
         toast("Path set; the saved date is read from the file");
       });
     });
+    $("#cbRefresh").addEventListener("click", () => { refreshCubaseDate(); });
     Studio.desktop((d) => {
       $("#cbDesk").hidden = false;
       const need = () => { const p = field("cubase_path").value.trim(); if (!p) toast("No file path set", true); return p; };
@@ -268,7 +287,9 @@
       if (!f) return;
       if (!/\.cpr$/i.test(f.name)) toast("That isn't a .cpr file, but its date was used", true);
       if (!field("cubase_path").value.trim()) field("cubase_path").value = f.name;
-      if (!field("cubase_modified").readOnly) field("cubase_modified").value = new Date(f.lastModified).toLocaleDateString("sv-SE");
+      if (!field("cubase_modified").readOnly) {
+        setCubaseDate(new Date(f.lastModified).toLocaleDateString("sv-SE"), false);
+      }
       toast(`Last saved ${new Date(f.lastModified).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`);
       cbFile.value = "";
     });

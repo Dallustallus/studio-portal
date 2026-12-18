@@ -143,6 +143,22 @@ def _cubase_info(r: dict) -> None:
         pass
 
 
+@bp.get("/api/cubase-mtime")
+def cubase_mtime():
+    """Re-read a .cpr (or any file) modified date from a path on this machine."""
+    path = (request.args.get("path") or "").strip()
+    if not path:
+        return jsonify(exists=False, modified="")
+    try:
+        p = Path(path).expanduser()
+        if not p.is_file():
+            return jsonify(exists=False, modified="")
+        modified = datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
+        return jsonify(exists=True, modified=modified)
+    except (OSError, ValueError):
+        return jsonify(exists=False, modified="")
+
+
 def _track(r: dict) -> dict:
     r["checklist"] = json.loads(r.get("checklist") or "[]")
     r["credits"] = json.loads(r.get("credits") or "[]")

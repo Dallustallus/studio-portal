@@ -65,3 +65,18 @@ class DesktopPathApis(AppCase):
             self.assertEqual(r.status_code, 404)
         finally:
             Path(path).unlink(missing_ok=True)
+
+    def test_cubase_mtime(self):
+        with tempfile.NamedTemporaryFile("wb", suffix=".cpr", delete=False) as f:
+            f.write(b"RIF2fake")
+            path = f.name
+        try:
+            r = self.c.get("/api/cubase-mtime", query_string={"path": path})
+            self.assertEqual(r.status_code, 200)
+            body = r.get_json()
+            self.assertTrue(body["exists"])
+            self.assertRegex(body["modified"], r"^\d{4}-\d{2}-\d{2}$")
+            missing = self.c.get("/api/cubase-mtime", query_string={"path": "C:\\no\\such.cpr"})
+            self.assertFalse(missing.get_json()["exists"])
+        finally:
+            Path(path).unlink(missing_ok=True)
