@@ -1,0 +1,3 @@
+# Optional: producer assistant manuals (PDF text extraction).
+# Base app stays Flask-only; install when using Ask this plug-in.
+pypdf>=7.0,<8

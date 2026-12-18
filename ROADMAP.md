@@ -84,23 +84,27 @@ The same Flask app, shown in a native window instead of a browser tab, with acce
 | ✅ | **Native file dialogs** | `.cpr`, Cubase report `.txt`, auto-backup folder, bulk screenshot folder (browser file inputs remain as fallback). |
 | ✅ | **Per-user data folder** | `./instance` if present, else `%APPDATA%\StudioPortal`; first empty dir can import an old `instance/`. |
 | ✅ | **Packaging** | PyInstaller onedir via `build-desktop.ps1` → `dist\StudioPortal\StudioPortal.exe`. Icon / start-with-Windows / installer UI later. |
-| 🚧 | **Cubase integration** | Track modal: button row (Choose / Refresh date / Open / Show in Explorer). **Suggest from .cpr** on the Plug-ins tab: heuristic scan → review checklist → add to usage (never automatic). Spike notes: RIF2/NUND; names/JSON often readable; Waves/UAD string noise avoided by matching catalogue names only. Still open: folder watch, report re-import shortcut, BPM/key from file. |
+| 🚧 | **Cubase integration (still to finish)** | Done so far: track modal button row (Choose / Refresh date / Open / Show in Explorer); **Suggest from .cpr** on the Plug-ins tab (heuristic scan → review checklist → add to usage, never automatic). **Still to complete:** folder watch, report re-import shortcut, BPM/key from `.cpr`. Do not treat Phase 5 as done until these are closed (Phase 6 can run in parallel). |
 
 ---
 
-## Phase 6 — Producer assistant (local LLM + documentation RAG)  ⬜ planned
+## Phase 6 — Producer assistant (local LLM + plug-in manuals RAG)  🚧 in progress
 
-An optional chat that answers from your own manuals and your own catalogue, using a local model served through an OpenAI-compatible API (Unsloth). Target hardware: 12 GB VRAM, so a 7-8B (or tight 14B) quantised chat model with the embedding model on the CPU.
+Started in parallel with remaining Phase 5 Cubase polish — finish that Cubase row above as well.
+
+An optional chat that answers from **manuals you attach to plug-ins** and your catalogue, using a local model via an OpenAI-compatible API (Unsloth). Target: 12 GB VRAM → 7–8B quantised chat model; embeddings on CPU. **No separate docs drop-folder** — manuals live on the plug-in (Cubase/general manuals can be a later “studio manuals” entry using the same storage).
 
 | | Feature | Notes |
 |---|---------|-------|
-| ⬜ | **Chat server setting** | Base URL, model name and optional key (Settings). Any OpenAI-compatible server works, so the model can be swapped freely. Connection test button. Everything is off until configured. |
-| ⬜ | **Manuals library** | Attach a manual PDF to a plug-in; drop Cubase / hardware manuals into a docs folder. Text is chunked with page numbers and embedded locally (small CPU embedding model, vectors in SQLite). Optional dependency, base app stays Flask-only. |
-| ⬜ | **Ask this plug-in** | Box in the plug-in drawer that answers only from that plug-in's manual, with citations (manual + page, click to open). |
-| ⬜ | **Producer chat** | Global panel that also knows your catalogue (what you own, tags, presets, notes) and, from a track, its BPM / key / notes / plug-ins used. "How do I get X in Y?" and "what of mine would suit a parallel drum bus?", linking to plug-in cards. |
-| ⬜ | **Save the answer** | Turn a reply into a preset note or collection entry. Always a button you press, never an automatic action. |
-| ⬜ | **Grounding rules** | Answer from retrieved text, cite it, and say when it is general advice with no source (small models invent parameter names otherwise). |
-| ⬜ | **Fine-tune (later)** | Unsloth fine-tune for answer style / format and tool use, using logged good answers. Not for memorising manuals. |
+| ✅ | **Chat server setting** | Settings → Assistant: base URL, chat model, embedding model (default `nomic-embed-text`), optional key, enable toggle, connection test. Off until configured. Same base URL for chat + embeddings for now. |
+| ✅ | **Manuals on plug-ins** | Attach PDF(s) in the plug-in drawer; stored under `uploads/manuals/`. Chunk + page numbers; embeddings via the assistant `/v1/embeddings` into SQLite. Optional `pypdf` (`requirements-assistant.txt`). |
+| ✅ | **Ask this plug-in** | Box in the plug-in drawer; answers only from that plug-in’s manuals, with citations (manual + page). Requires assistant enabled + at least one ready manual. |
+| ✅ | **Producer chat** | Sidebar **Producer chat** (`/chat`): full-page ChatGPT-style UI; catalogue + optional track context + manuals RAG; citations when manuals hit. Shortcut: `g` then `j`. Current thread kept in sessionStorage when you leave the page. |
+| ✅ | **Studio manuals** | Settings → Assistant: attach PDFs or watch a docs folder (recursive). Category from subfolder names (`Cubase` / `Mastering` / …); retag in the list. Auto re-scan ~5 min when watch is on. Producer chat uses these + plug-in manuals. |
+| ⬜ | **Save the answer** | Button to save as preset note / collection entry — never automatic. |
+| ⬜ | **Chat threads (optional)** | Named / dated past chats you can reopen — only if session restore isn’t enough; keep light (local list, not a full ChatGPT sidebar). |
+| ⬜ | **Grounding rules** | Cite sources; say when advice is general / unsourced. |
+| ⬜ | **Fine-tune (later)** | Unsloth for style / tool use, not for memorising manuals. |
 
 ---
 

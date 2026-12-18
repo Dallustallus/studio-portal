@@ -1,7 +1,7 @@
 import tempfile
 from pathlib import Path
 
-from flask import (Blueprint, current_app, g, jsonify, render_template, request,
+from flask import (Blueprint, abort, current_app, g, jsonify, render_template, request,
                    send_file)
 
 from .. import themes
@@ -9,6 +9,11 @@ from ..db import close_db, get_db, get_setting, init_db, one, rows, set_setting
 from ..services.backup import build_backup_zip, restore_backup_zip
 
 bp = Blueprint("core", __name__)
+
+
+@bp.get("/chat")
+def chat_page():
+    return render_template("chat.html")
 
 
 @bp.get("/")
@@ -67,6 +72,145 @@ def appearance_put():
 def appearance_reset():
     set_setting("appearance", themes.DEFAULT_APPEARANCE)
     return jsonify(themes.resolve(themes.DEFAULT_APPEARANCE))
+
+
+# ----------------------------------------------------------- assistant API
+@bp.get("/api/assistant")
+def assistant_get():
+    from ..services import assistant as asst
+
+    return jsonify(asst.public_view(asst.load_settings(get_setting("assistant", asst.DEFAULTS))))
+
+
+@bp.put("/api/assistant")
+def assistant_put():
+    from ..services import assistant as asst
+
+    prev = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    clean = asst.sanitise(request.get_json(silent=True), previous=prev)
+    set_setting("assistant", asst.store_settings(clean))
+    return jsonify(asst.public_view(clean))
+
+
+@bp.post("/api/assistant/test")
+def assistant_test():
+    """Test using the JSON body if sent, otherwise the saved settings."""
+    from ..services import assistant as asst
+
+    saved = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    body = request.get_json(silent=True)
+    if body:
+        # Allow testing unsaved form values; empty key keeps saved key
+        trial = asst.sanitise(body, previous=saved)
+    else:
+        trial = saved
+    return jsonify(asst.test_connection(trial))
+
+
+@bp.post("/api/assistant/chat")
+def assistant_chat():
+    """Global producer chat: catalogue + optional track + manuals RAG."""
+    from ..services import producer_chat
+
+    d = request.get_json(silent=True) or {}
+    tid = d.get("track_id")
+    try:
+        tid = int(tid) if tid not in (None, "") else None
+    except (TypeError, ValueError):
+        tid = None
+    try:
+        return jsonify(producer_chat.chat(d.get("question") or "", track_id=tid))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:
+        current_app.logger.exception("producer chat failed")
+        return jsonify(error=str(e) or "Chat failed."), 502
+
+
+@bp.get("/api/studio-manuals")
+def studio_manuals_list():
+    from ..services import studio_manuals as sm
+
+    return jsonify({
+        "manuals": sm.list_manuals(),
+        "categories": list(sm.CATEGORIES),
+        "docs": sm.docs_settings(),
+    })
+
+
+@bp.put("/api/studio-docs")
+def studio_docs_put():
+    from ..services import studio_manuals as sm
+
+    try:
+        return jsonify(sm.save_docs_settings(request.get_json(silent=True)))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+
+
+@bp.post("/api/studio-docs/scan")
+def studio_docs_scan():
+    from ..services import activity, studio_manuals as sm
+
+    try:
+        result = sm.scan_docs_folder()
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    activity.log(
+        "system",
+        "Scanned studio docs folder",
+        result.get("folder") or "",
+        f"+{result['added']} ~{result['updated']} -{result['removed']}",
+        "/settings#assistant",
+    )
+    get_db().commit()
+    return jsonify(result)
+
+
+@bp.post("/api/studio-manuals")
+def studio_manuals_upload():
+    from ..services import activity, studio_manuals as sm
+
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify(error="Choose a PDF file."), 400
+    category = request.form.get("category") or request.args.get("category") or "general"
+    try:
+        m = sm.save_upload(f, category=category)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    activity.log(
+        "system",
+        "Attached studio manual",
+        m["original_name"],
+        m.get("category_label") or m["category"],
+        "/settings#assistant",
+    )
+    get_db().commit()
+    return jsonify(m), 201
+
+
+@bp.put("/api/studio-manuals/<int:mid>")
+def studio_manuals_put(mid):
+    from ..services import studio_manuals as sm
+
+    d = request.get_json(silent=True) or {}
+    if "category" not in d:
+        return jsonify(error="Send {category: \"…\"}."), 400
+    try:
+        return jsonify(sm.set_category(mid, d.get("category")))
+    except LookupError:
+        abort(404)
+
+
+@bp.delete("/api/studio-manuals/<int:mid>")
+def studio_manuals_delete(mid):
+    from ..services import studio_manuals as sm
+
+    try:
+        return jsonify(sm.delete_manual(mid))
+    except LookupError:
+        abort(404)
 
 
 # ------------------------------------------------------------- data folder

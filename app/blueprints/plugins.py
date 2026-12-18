@@ -11,7 +11,7 @@ from flask import (Blueprint, abort, current_app, jsonify, render_template, requ
                    send_file, send_from_directory)
 
 from ..db import get_db, one, rows
-from ..services import activity, trash
+from ..services import activity, secrets, trash
 from ..services.cubase import decode_report, import_report, retag_all
 
 bp = Blueprint("plugins", __name__)
@@ -184,7 +184,7 @@ def plugins_update(pid):
                 failed_at,
                 keep,
                 lic_type,
-                (d["licence_serial"] or "")[:300] if "licence_serial" in d else None,
+                (secrets.protect((d["licence_serial"] or "")[:300]) if "licence_serial" in d else None),
                 (d.get("licence_source", cur["licence_source"]) or "")[:200],
                 price,
                 (d.get("licence_currency", cur["licence_currency"]) or "£")[:4],
@@ -211,10 +211,14 @@ def plugins_delete(pid):
     if not cur:
         abort(404)
     db = get_db()
+    from ..services import manuals as manuals_svc
+
     files = [("plugins", r["filename"]) for r in rows("SELECT filename FROM plugin_images WHERE plugin_id = ?", (pid,))]
+    files.extend(manuals_svc.plugin_files_for_trash(pid))
     u = trash.stash(db, "plug-in", cur["name"], [
         ("plugins", "id = ?", (pid,)), ("plugin_images", "plugin_id = ?", (pid,)), ("plugin_presets", "plugin_id = ?", (pid,)),
         ("plugin_usage", "plugin_id = ?", (pid,)), ("collection_plugins", "plugin_id = ?", (pid,)),
+        ("plugin_manuals", "plugin_id = ?", (pid,)), ("manual_chunks", "plugin_id = ?", (pid,)),
     ], files)
     db.execute("DELETE FROM plugins WHERE id = ?", (pid,))
     activity.log("plugin", "Deleted plug-in", cur["name"])
@@ -369,6 +373,59 @@ def images_from_paths(pid):
     if not saved:
         return jsonify(error="No valid images (png, jpg, webp, gif)."), 400
     return jsonify(_get(pid))
+
+
+# ---- manuals (Phase 6)
+@bp.get("/api/plugins/<int:pid>/manuals")
+def manuals_list(pid):
+    from ..services import manuals as manuals_svc
+
+    _get(pid)
+    return jsonify(manuals_svc.list_manuals(pid))
+
+
+@bp.post("/api/plugins/<int:pid>/manuals")
+def manuals_upload(pid):
+    from ..services import activity, manuals as manuals_svc
+
+    _get(pid)
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify(error="Choose a PDF file."), 400
+    try:
+        m = manuals_svc.save_upload(pid, f)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    activity.log("plugin", "Attached plug-in manual", m["original_name"], url=f"/plugins/?open={pid}")
+    get_db().commit()
+    return jsonify(m), 201
+
+
+@bp.delete("/api/plugin-manuals/<int:mid>")
+def manuals_delete(mid):
+    from ..services import manuals as manuals_svc
+
+    try:
+        return jsonify(manuals_svc.delete_manual(mid))
+    except LookupError:
+        abort(404)
+
+
+@bp.post("/api/plugins/<int:pid>/ask")
+def plugins_ask(pid):
+    from ..services import manuals as manuals_svc
+
+    _get(pid)
+    d = request.get_json(silent=True) or {}
+    try:
+        return jsonify(manuals_svc.ask_plugin(pid, d.get("question") or ""))
+    except LookupError:
+        abort(404)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:
+        current_app.logger.exception("ask failed")
+        return jsonify(error=str(e) or "Ask failed."), 502
 
 
 @bp.get("/api/import-log")

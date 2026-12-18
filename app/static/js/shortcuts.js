@@ -1,7 +1,7 @@
 /* Keyboard shortcuts. Press ? for the list. Ignored while typing or when a dialog is open. */
 (() => {
   const GO = {
-    h: ["Home", "/"], p: ["Projects & Tracks", "/projects/"], c: ["Plug-in Catalogue", "/plugins/"],
+    h: ["Home", "/"], j: ["Producer chat", "/chat"], p: ["Projects & Tracks", "/projects/"], c: ["Plug-in Catalogue", "/plugins/"],
     l: ["Collections", "/plugins/collections"], r: ["Plug-in Reports", "/plugins/reports"],
     a: ["Activity", "/activity"], s: ["Settings", "/settings"],
   };

@@ -563,7 +563,9 @@ def report_licences_csv():
 @bp.get("/api/plugins/<int:pid>/serial")
 def serial_get(pid):
     """Serials aren't sent with the normal plug-in list; the drawer asks for one when you open it."""
+    from ..services import secrets
+
     r = one("SELECT licence_serial FROM plugins WHERE id = ?", (pid,))
     if not r:
         abort(404)
-    return jsonify(serial=r["licence_serial"])
+    return jsonify(serial=secrets.unprotect(r["licence_serial"] or ""))

@@ -12,6 +12,7 @@
     <button class="tab" data-tab="stages">{{ icon('layers', 16) }} Project stages</button>
     <button class="tab" data-tab="templates">{{ icon('check', 16) }} Checklist templates</button>
     <button class="tab" data-tab="plugins">{{ icon('sliders', 16) }} Plug-in catalogue</button>
+    <button class="tab" data-tab="assistant">{{ icon('spark', 16) }} Assistant</button>
     <button class="tab" data-tab="backup">{{ icon('folder', 16) }} Backup &amp; export</button>
   </div>
 
@@ -123,6 +124,60 @@
     </div>
   </section>
 
+  {# ============================ ASSISTANT ============================ #}
+  <section class="tab-panel stack" id="tab-assistant" hidden>
+    <div class="card">
+      <h2>Producer assistant</h2>
+      <p class="desc">Optional local LLM (OpenAI-compatible API — Unsloth, LM Studio, Ollama, etc.). Off until you enable it here. Chat and embedding models share the base URL for now; embeddings are used when plug-in manuals land. The API key is encrypted in the database with Windows DPAPI for your user — a backup restored on another PC or Windows account will need the key entered again.</p>
+      <label class="check-row" style="margin-bottom:1rem"><input type="checkbox" id="asEnabled"> <span>Enable assistant</span></label>
+      <label class="field"><span class="lbl">Base URL</span>
+        <input class="input" id="asBaseUrl" spellcheck="false" placeholder="http://127.0.0.1:8888/v1">
+        <span class="muted" style="font-size:.8rem">LAN is fine, e.g. <code>http://192.168.0.10:8888/v1</code>. Include the port and <code>/v1</code>. Unsloth usually needs an API key.</span></label>
+      <label class="field"><span class="lbl">Chat model</span>
+        <select class="input" id="asModel"></select>
+        <span class="muted" style="font-size:.8rem">Filled after a successful connection test. Choose from the list the server returns.</span></label>
+      <label class="field"><span class="lbl">Embedding model</span>
+        <select class="input" id="asEmbedModel"></select>
+        <span class="muted" style="font-size:.8rem">Default preference is <code>nomic-embed-text</code> when the server lists it.</span></label>
+      <label class="field"><span class="lbl">API key <span class="muted">(optional)</span></span>
+        <input class="input" id="asApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Leave blank if the server doesn’t need one"></label>
+      <p class="muted" id="asKeyHint" style="margin-top:-.4rem;font-size:.8rem" hidden>A key is saved. Leave the field as-is to keep it, or clear it to remove.</p>
+      <div class="btn-row" style="margin-top:.75rem">
+        <button class="btn primary" type="button" id="asSave">Save</button>
+        <button class="btn" type="button" id="asTest">Save &amp; test connection</button>
+        <span class="muted" id="asTestResult" style="font-size:.85rem"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Studio manuals</h2>
+      <p class="desc">Cubase, mastering and other studio PDFs for <b>Producer chat</b>. Use a watched folder (scans subfolders) or attach a single PDF. Category comes from the subfolder name (<code>Cubase</code>, <code>Mastering</code>, <code>Mixing</code>, …) — PDF filenames don’t need a special scheme; you can retag below. Plug-in manuals still attach on each plug-in’s drawer.</p>
+      <label class="field"><span class="lbl">Docs folder</span>
+        <div class="file-picker" style="margin:0">
+          <input class="input" id="studioDocsFolder" spellcheck="false" placeholder="e.g. D:\Studio\Docs" style="flex:1">
+          <button class="btn" type="button" id="studioDocsBrowse" hidden>{{ icon('folder', 16) }} Browse</button>
+        </div>
+        <span class="muted" style="font-size:.8rem">Example layout: <code>Docs\Cubase\</code>, <code>Docs\Mastering\</code>, <code>Docs\Mixing\</code> — all nested PDFs are included.</span></label>
+      <label class="check-row" style="margin-bottom:.75rem"><input type="checkbox" id="studioDocsWatch" checked> <span>Re-scan automatically (about every 5 minutes while the app is running)</span></label>
+      <div class="btn-row" style="margin-bottom:1rem">
+        <button class="btn primary" type="button" id="studioDocsSave">Save folder</button>
+        <button class="btn" type="button" id="studioDocsScan">Scan now</button>
+        <span class="muted" id="studioDocsStatus" style="font-size:.8rem"></span>
+      </div>
+      <ul class="manual-list" id="studioManualList"><li class="muted">Loading…</li></ul>
+      <div class="file-picker" style="margin-top:.75rem;flex-wrap:wrap">
+        <select class="input" id="studioManualCat" style="width:auto;min-width:9rem">
+          <option value="cubase">Cubase</option>
+          <option value="mastering">Mastering</option>
+          <option value="mixing">Mixing</option>
+          <option value="general">General</option>
+        </select>
+        <input type="file" id="studioManualFile" accept=".pdf,application/pdf" hidden>
+        <button class="btn" type="button" id="studioManualPick">{{ icon('upload', 16) }} Attach one PDF</button>
+        <span class="muted" id="studioManualStatus" style="font-size:.8rem"></span>
+      </div>
+    </div>
+  </section>
+
   {# ============================ BACKUP ============================ #}
   <section class="tab-panel stack" id="tab-backup" hidden>
     <div class="card" id="dataFolderCard">
@@ -210,6 +265,12 @@
         <button class="btn danger solid" type="button" id="restoreBtn">Restore</button>
       </div>
       <p id="restoreResult" class="muted" style="margin-bottom:0;margin-top:.75rem"></p>
+    </div>
+
+    <div class="card">
+      <h2>About</h2>
+      <p class="desc" style="margin-bottom:.35rem"><b>{{ app_name }}</b> version <b>{{ app_version }}</b></p>
+      <p class="muted" style="margin:0;font-size:.85rem">Release notes live in <code>VERSION.md</code> at the project root (Features / Changes / Bugs per version).</p>
     </div>
   </section>
 </div>

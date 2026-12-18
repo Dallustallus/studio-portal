@@ -1,6 +1,6 @@
 /* Plug-in catalogue: client-side faceted search, grouping, cards + detail drawer. */
 (() => {
-  const { esc, api, toast, openModal, askConfirm } = Studio;
+  const { esc, api, toast, openModal, askConfirm, indexStatusHtml } = Studio;
   const $ = (s, r = document) => r.querySelector(s);
   const svg = (path, size = 18) =>
     `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -311,12 +311,57 @@
   const drawer = $("#drawer"), back = $("#drawerBack");
   let cur = null, draft = null, imgIdx = 0;
 
+  /* Drag the left edge to resize; remember width. Re-attach after drawer.innerHTML rebuilds. */
+  const DRAWER_W_KEY = "plugin-drawer-w";
+  const applyDrawerWidth = (px) => {
+    const max = Math.min(920, window.innerWidth - 40);
+    const w = Math.max(320, Math.min(max, px));
+    drawer.style.width = w + "px";
+    return w;
+  };
+  {
+    const saved = +localStorage.getItem(DRAWER_W_KEY);
+    if (saved) applyDrawerWidth(saved);
+  }
+  function ensureDrawerResize() {
+    let handle = drawer.querySelector(".drawer-resize");
+    if (!handle) {
+      handle = document.createElement("div");
+      handle.className = "drawer-resize";
+      handle.title = "Drag to resize";
+      drawer.prepend(handle);
+    }
+    if (handle.dataset.bound) return;
+    handle.dataset.bound = "1";
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handle.classList.add("dragging");
+      document.body.classList.add("drawer-resizing");
+      const onMove = (ev) => applyDrawerWidth(window.innerWidth - ev.clientX);
+      const onUp = () => {
+        handle.classList.remove("dragging");
+        document.body.classList.remove("drawer-resizing");
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        localStorage.setItem(DRAWER_W_KEY, String(parseInt(drawer.style.width, 10) || 0));
+      };
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      onMove(e);
+    });
+  }
+  ensureDrawerResize();
+
   let onDrawerKey = null;
   let closingTimer = null;
+  let stopManualPollFn = null;
 
   function closeDrawer() {
     if (!drawer.classList.contains("open") && !cur) return;
     closeLightbox();
+    if (stopManualPollFn) { stopManualPollFn(); stopManualPollFn = null; }
     drawer.classList.remove("open");
     back.classList.remove("open");
     cur = draft = null;
@@ -614,6 +659,22 @@
             <div class="with-btn"><input class="input" name="website" value="${esc(draft.website)}" placeholder="https://">
               <button type="button" class="btn sm" id="fetchInfo" title="Look up the description and a preview image from this web page">Fetch details</button></div></div>
           <div id="extras"></div>
+          <details class="dr-sec" id="manualSec" open><summary>Manuals &amp; Ask</summary>
+            <div class="dr-sec-body">
+              <p class="muted" style="font-size:.82rem;margin:0 0 .6rem">Attach PDF manuals for this plug-in. With the assistant enabled in Settings, ask questions answered only from those manuals (with page citations).</p>
+              <ul class="manual-list" id="manualList"><li class="muted">Loading…</li></ul>
+              <div class="file-picker" style="margin:.5rem 0 1rem">
+                <input type="file" id="manualFile" accept=".pdf,application/pdf" hidden>
+                <button class="btn sm" type="button" id="manualPick">Attach PDF</button>
+                <span class="muted" id="manualStatus" style="font-size:.8rem"></span>
+              </div>
+              <label class="field"><span class="lbl">Ask this plug-in</span>
+                <textarea class="input" id="askQ" rows="2" placeholder="e.g. How do I set the mix knob for a short plate?"></textarea></label>
+              <div class="btn-row" style="margin-top:.4rem">
+                <button class="btn primary sm" type="button" id="askGo">Ask</button>
+              </div>
+              <div id="askOut" class="ask-out" hidden></div>
+            </div></details>
           <details class="dr-sec" id="licSec"><summary>Licence &amp; purchase ${licBadge()}</summary>
             <div class="dr-sec-body">
               <div class="row"><label class="field"><span class="lbl">Licence</span><select class="input" name="licence_type">${["", "Owned", "Subscription", "Free", "Bundle", "Trial"].map((k) => `<option value="${k}" ${k === draft.licence_type ? "selected" : ""}>${k || "—"}</option>`).join("")}</select></label>
@@ -636,6 +697,7 @@
           </dl>
         </div>
       </div>`;
+    ensureDrawerResize();
     showDrawer();
     drawGallery(); drawChips("tags"); drawChips("categories");
 
@@ -664,6 +726,106 @@
       drawer.querySelectorAll("#keepSeg button").forEach((x) => x.classList.toggle("active", x === b));
     });
     drawer.querySelector("#fetchInfo").addEventListener("click", fetchDetails);
+
+    /* ---- manuals & ask ---- */
+    const manualList = drawer.querySelector("#manualList");
+    const manualStatus = drawer.querySelector("#manualStatus");
+    let manualPoll = null;
+    const stopManualPoll = () => { if (manualPoll) { clearInterval(manualPoll); manualPoll = null; } };
+    const paintManuals = (list) => {
+      if (!list.length) {
+        manualList.innerHTML = `<li class="muted">No manuals yet.</li>`;
+        return;
+      }
+      manualList.innerHTML = list.map((m) => {
+        const st = indexStatusHtml(m);
+        return `<li data-mid="${m.id}"><span class="grow ellipsis" title="${esc(m.original_name)}">${esc(m.original_name)}</span>
+          <span class="muted" style="font-size:.75rem">${st}</span>
+          <button type="button" class="btn sm danger" data-del-manual>Remove</button></li>`;
+      }).join("");
+    };
+    const loadManuals = async () => {
+      const list = await api("GET", `/api/plugins/${cur.id}/manuals`);
+      paintManuals(list);
+      const pending = list.some((m) => m.status === "pending");
+      if (pending && !manualPoll) {
+        manualPoll = setInterval(async () => {
+          if (!drawer.classList.contains("open") || !cur) { stopManualPoll(); return; }
+          try {
+            const again = await api("GET", `/api/plugins/${cur.id}/manuals`);
+            paintManuals(again);
+            if (!again.some((m) => m.status === "pending")) stopManualPoll();
+          } catch (_) { stopManualPoll(); }
+        }, 2000);
+      }
+      if (!pending) stopManualPoll();
+      return list;
+    };
+    loadManuals().catch(() => { manualList.innerHTML = `<li class="muted">Couldn’t load manuals.</li>`; });
+    drawer.querySelector("#manualPick").addEventListener("click", () => drawer.querySelector("#manualFile").click());
+    drawer.querySelector("#manualFile").addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (!f) return;
+      manualStatus.textContent = "Uploading…";
+      try {
+        const fd = new FormData();
+        fd.append("file", f);
+        await api("POST", `/api/plugins/${cur.id}/manuals`, fd);
+        manualStatus.textContent = "Uploaded — indexing…";
+        toast("Manual attached");
+        await loadManuals();
+      } catch (_) {
+        manualStatus.textContent = "";
+      }
+    });
+    manualList.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-manual]");
+      if (!btn) return;
+      const li = btn.closest("[data-mid]");
+      const ok = await Studio.askConfirm({
+        title: "Remove manual?",
+        message: "Delete this PDF and its search index from the portal (not from your disk elsewhere).",
+        confirmLabel: "Remove",
+      });
+      if (!ok) return;
+      const res = await api("DELETE", `/api/plugin-manuals/${li.dataset.mid}`);
+      Studio.offerUndo(res);
+      await loadManuals();
+    });
+    drawer.querySelector("#askGo").addEventListener("click", async () => {
+      const q = drawer.querySelector("#askQ").value.trim();
+      if (!q) return toast("Type a question first", true);
+      const out = drawer.querySelector("#askOut");
+      const btn = drawer.querySelector("#askGo");
+      btn.disabled = true;
+      out.hidden = false;
+      out.innerHTML = `<p class="muted">Thinking…</p>`;
+      try {
+        const r = await api("POST", `/api/plugins/${cur.id}/ask`, { question: q });
+        const cites = (r.citations || []).map((c) =>
+          `<li><b>[${c.n}]</b> ${esc(c.manual)} p.${c.page} — <span class="muted">${esc(c.excerpt)}</span></li>`
+        ).join("");
+        out.innerHTML = `<div class="ask-answer">${Studio.formatMd(r.answer)}</div>
+          ${cites ? `<ol class="ask-cites">${cites}</ol>` : ""}
+          ${r.unsourced ? `<p class="muted" style="font-size:.8rem;margin:.5rem 0 0">No citation markers in the answer — treat as general / check the manuals.</p>` : ""}
+          <div class="chat-actions"><button type="button" class="btn sm chat-copy">Copy</button></div>`;
+        out.querySelector(".chat-copy")?.addEventListener("click", async () => {
+          try {
+            await Studio.copyText(r.answer || "");
+            toast("Copied");
+          } catch (_) {
+            toast("Couldn't copy", true);
+          }
+        });
+      } catch (_) {
+        out.innerHTML = "";
+        out.hidden = true;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    stopManualPollFn = stopManualPoll;
 
     // licence serial: fetched on demand, saved only if you touch it
     const serialEl = drawer.querySelector("[name=licence_serial]");

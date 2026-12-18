@@ -120,6 +120,12 @@ def tick(app, now: datetime | None = None) -> bool:
             app.logger.exception("housekeeping failed")
         s = settings()
         due = is_due(now, s, _last_backup(app))
+        try:
+            from . import studio_manuals
+
+            studio_manuals.maybe_scan(app)
+        except Exception:
+            app.logger.exception("studio docs scan failed")
     if due:
         run_backup(app, "scheduled")
     return due

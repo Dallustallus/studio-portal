@@ -1,6 +1,6 @@
 /* Settings page: tabs, live theme editor, stage manager, plug-in import. */
 (() => {
-  const { api, toast, esc, askConfirm } = Studio;
+  const { api, toast, esc, askConfirm, indexStatusHtml } = Studio;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -241,6 +241,204 @@
     if (r.filled) msg += `, ${r.filled} newly tagged`;
     if (r.untagged) msg += `, ${r.untagged} still untagged`;
     $("#retagResult").textContent = msg + ".";
+  });
+
+  /* ---------------- assistant ---------------- */
+  let asModels = [];
+  const fillModelSelect = (sel, models, current, { preferEmbed = false } = {}) => {
+    const ids = Array.isArray(models) ? models.slice() : [];
+    const cur = (current || "").trim();
+    if (cur && !ids.includes(cur)) ids.unshift(cur);
+    let preferred = cur;
+    if (!preferred && preferEmbed) preferred = ids.find((m) => /embed/i.test(m)) || "";
+    if (!preferred && ids.length) preferred = ids[0];
+    if (!ids.length) {
+      sel.innerHTML = `<option value="">Test connection to load models</option>`;
+      sel.disabled = true;
+      return;
+    }
+    sel.disabled = false;
+    sel.innerHTML = ids.map((m) =>
+      `<option value="${esc(m)}"${m === preferred ? " selected" : ""}>${esc(m)}</option>`
+    ).join("");
+  };
+  const paintAssistant = (st) => {
+    $("#asEnabled").checked = !!st.enabled;
+    $("#asBaseUrl").value = st.base_url || "";
+    $("#asApiKey").value = st.api_key || "";
+    $("#asKeyHint").hidden = !st.has_key;
+    if (Array.isArray(st.models) && st.models.length) asModels = st.models;
+    fillModelSelect($("#asModel"), asModels, st.model || "");
+    fillModelSelect($("#asEmbedModel"), asModels, st.embedding_model || "", { preferEmbed: true });
+  };
+  const assistantBody = () => ({
+    enabled: $("#asEnabled").checked,
+    base_url: $("#asBaseUrl").value.trim(),
+    model: $("#asModel").disabled ? "" : $("#asModel").value.trim(),
+    embedding_model: $("#asEmbedModel").disabled ? "" : $("#asEmbedModel").value.trim(),
+    api_key: $("#asApiKey").value,
+  });
+  const loadAssistant = () => api("GET", "/api/assistant").then(paintAssistant);
+  $("#asSave").addEventListener("click", async () => {
+    const saved = await api("PUT", "/api/assistant", assistantBody());
+    paintAssistant({ ...saved, models: asModels });
+    $("#asTestResult").textContent = "";
+    toast("Assistant settings saved");
+  });
+  $("#asTest").addEventListener("click", async () => {
+    $("#asTest").disabled = true;
+    $("#asTestResult").textContent = "Saving & testing…";
+    try {
+      // Persist first so URL/key are what we test (and survive a refresh).
+      let saved = await api("PUT", "/api/assistant", assistantBody());
+      const r = await api("POST", "/api/assistant/test", {});
+      $("#asTestResult").textContent = r.message || (r.ok ? "OK" : "Failed");
+      if (r.models?.length) asModels = r.models;
+      let model = saved.model || "";
+      let embed = saved.embedding_model || "";
+      if (r.ok && asModels.length) {
+        if (!model) model = asModels[0];
+        if (!embed) embed = asModels.find((m) => /embed/i.test(m)) || asModels[0];
+        if (model !== saved.model || embed !== saved.embedding_model) {
+          saved = await api("PUT", "/api/assistant", { ...assistantBody(), model, embedding_model: embed });
+        }
+      }
+      paintAssistant({ ...saved, model, embedding_model: embed, models: asModels });
+      if (!r.ok) toast(r.message || "Connection failed", true);
+      else toast("Connected");
+    } catch (_) {
+      $("#asTestResult").textContent = "Request failed";
+    } finally {
+      $("#asTest").disabled = false;
+    }
+  });
+  loadAssistant();
+
+  /* ---------------- studio manuals ---------------- */
+  const studioList = $("#studioManualList");
+  const CATS = [
+    ["cubase", "Cubase"], ["mastering", "Mastering"], ["mixing", "Mixing"], ["general", "General"],
+  ];
+  let studioPoll = null;
+  const stopStudioPoll = () => { if (studioPoll) { clearInterval(studioPoll); studioPoll = null; } };
+  const paintDocsFolder = (docs) => {
+    if (!$("#studioDocsFolder")) return;
+    $("#studioDocsFolder").value = docs?.folder || "";
+    $("#studioDocsWatch").checked = docs?.watch !== false;
+  };
+  const paintStudioManuals = (list) => {
+    if (!list.length) {
+      studioList.innerHTML = `<li class="muted">No studio manuals yet — scan a folder or attach a PDF.</li>`;
+      return;
+    }
+    studioList.innerHTML = list.map((m) => {
+      const st = indexStatusHtml(m);
+      const catOpts = CATS.map(([v, l]) =>
+        `<option value="${v}"${v === m.category ? " selected" : ""}>${l}</option>`
+      ).join("");
+      const watch = m.watched ? ` <span class="muted" title="${esc(m.source_path)}">· folder</span>` : "";
+      return `<li data-mid="${m.id}">
+        <select class="input slim" data-cat style="width:auto;min-width:7rem">${catOpts}</select>
+        <span class="grow ellipsis" title="${esc(m.original_name)}">${esc(m.original_name)}${watch}</span>
+        <span class="muted" style="font-size:.75rem">${st}</span>
+        <button type="button" class="btn sm danger" data-del-studio>Remove</button></li>`;
+    }).join("");
+  };
+  const loadStudioManuals = async () => {
+    const r = await api("GET", "/api/studio-manuals");
+    paintDocsFolder(r.docs);
+    paintStudioManuals(r.manuals || []);
+    const pending = (r.manuals || []).some((m) => m.status === "pending");
+    if (pending && !studioPoll) {
+      studioPoll = setInterval(async () => {
+        try {
+          const again = await api("GET", "/api/studio-manuals");
+          paintStudioManuals(again.manuals || []);
+          if (!(again.manuals || []).some((m) => m.status === "pending")) stopStudioPoll();
+        } catch (_) { stopStudioPoll(); }
+      }, 2000);
+    }
+    if (!pending) stopStudioPoll();
+    return r;
+  };
+  $("#studioDocsSave")?.addEventListener("click", async () => {
+    const docs = await api("PUT", "/api/studio-docs", {
+      folder: $("#studioDocsFolder").value.trim(),
+      watch: $("#studioDocsWatch").checked,
+    });
+    paintDocsFolder(docs);
+    toast("Docs folder saved");
+  });
+  $("#studioDocsScan")?.addEventListener("click", async () => {
+    $("#studioDocsScan").disabled = true;
+    $("#studioDocsStatus").textContent = "Scanning…";
+    try {
+      await api("PUT", "/api/studio-docs", {
+        folder: $("#studioDocsFolder").value.trim(),
+        watch: $("#studioDocsWatch").checked,
+      });
+      const r = await api("POST", "/api/studio-docs/scan", {});
+      paintStudioManuals(r.manuals || []);
+      $("#studioDocsStatus").textContent =
+        `+${r.added} new, ${r.updated} updated, ${r.unchanged} unchanged, −${r.removed}`
+        + (r.errors?.length ? ` (${r.errors.length} error(s))` : "");
+      toast("Folder scanned");
+      if ((r.manuals || []).some((m) => m.status === "pending")) loadStudioManuals();
+    } catch (_) {
+      $("#studioDocsStatus").textContent = "";
+    } finally {
+      $("#studioDocsScan").disabled = false;
+    }
+  });
+  Studio.desktop((d) => {
+    const b = $("#studioDocsBrowse");
+    if (!b) return;
+    b.hidden = false;
+    b.addEventListener("click", () => {
+      d.choose_folder().then((p) => { if (p) $("#studioDocsFolder").value = p; });
+    });
+  });
+  $("#studioManualPick")?.addEventListener("click", () => $("#studioManualFile").click());
+  $("#studioManualFile")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    $("#studioManualStatus").textContent = "Uploading…";
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("category", $("#studioManualCat").value);
+      await api("POST", "/api/studio-manuals", fd);
+      $("#studioManualStatus").textContent = "Uploaded — indexing…";
+      toast("Studio manual attached");
+      await loadStudioManuals();
+    } catch (_) {
+      $("#studioManualStatus").textContent = "";
+    }
+  });
+  studioList?.addEventListener("change", async (e) => {
+    const sel = e.target.closest("[data-cat]");
+    if (!sel) return;
+    const li = sel.closest("[data-mid]");
+    await api("PUT", `/api/studio-manuals/${li.dataset.mid}`, { category: sel.value });
+    toast("Category updated");
+  });
+  studioList?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-del-studio]");
+    if (!btn) return;
+    const li = btn.closest("[data-mid]");
+    const ok = await Studio.askConfirm({
+      title: "Remove studio manual?",
+      message: "Delete this PDF’s copy and search index from the portal (your original file in the docs folder is kept).",
+      confirmLabel: "Remove",
+    });
+    if (!ok) return;
+    const res = await api("DELETE", `/api/studio-manuals/${li.dataset.mid}`);
+    Studio.offerUndo(res);
+    await loadStudioManuals();
+  });
+  if (studioList) loadStudioManuals().catch(() => {
+    studioList.innerHTML = `<li class="muted">Couldn’t load studio manuals.</li>`;
   });
 
   /* ---------------- data folder ---------------- */

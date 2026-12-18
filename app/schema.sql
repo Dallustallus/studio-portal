@@ -184,6 +184,61 @@ CREATE TABLE IF NOT EXISTS plugin_presets (
 );
 CREATE INDEX IF NOT EXISTS idx_presets_plugin ON plugin_presets(plugin_id);
 
+-- PDF manuals attached to a plug-in (Phase 6). Files under uploads/manuals/.
+CREATE TABLE IF NOT EXISTS plugin_manuals (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    plugin_id      INTEGER NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+    filename       TEXT NOT NULL,                 -- stored name under uploads/manuals/
+    original_name  TEXT NOT NULL DEFAULT '',
+    pages          INTEGER NOT NULL DEFAULT 0,
+    chunk_count    INTEGER NOT NULL DEFAULT 0,   -- total chunks once extracted (target while pending)
+    index_done     INTEGER NOT NULL DEFAULT 0,   -- chunks embedded so far (progress while pending)
+    status         TEXT NOT NULL DEFAULT 'pending', -- pending | ready | error
+    error          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_manuals_plugin ON plugin_manuals(plugin_id, id);
+
+-- Text chunks + embedding vectors (JSON float arrays) for RAG over a plug-in's manuals.
+CREATE TABLE IF NOT EXISTS manual_chunks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    manual_id   INTEGER NOT NULL REFERENCES plugin_manuals(id) ON DELETE CASCADE,
+    plugin_id   INTEGER NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL DEFAULT 1,
+    ord         INTEGER NOT NULL DEFAULT 0,
+    text        TEXT NOT NULL DEFAULT '',
+    embedding   TEXT NOT NULL DEFAULT '[]'   -- JSON list of floats
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_plugin ON manual_chunks(plugin_id, manual_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_manual ON manual_chunks(manual_id, ord);
+
+-- Studio-wide manuals (Cubase, mastering guides, …) — not tied to one plug-in.
+CREATE TABLE IF NOT EXISTS studio_manuals (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    category       TEXT NOT NULL DEFAULT 'general',  -- cubase | mastering | mixing | general
+    filename       TEXT NOT NULL,
+    original_name  TEXT NOT NULL DEFAULT '',
+    source_path    TEXT NOT NULL DEFAULT '',         -- watched folder original (empty if uploaded)
+    source_mtime   REAL NOT NULL DEFAULT 0,
+    pages          INTEGER NOT NULL DEFAULT 0,
+    chunk_count    INTEGER NOT NULL DEFAULT 0,
+    index_done     INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'pending',
+    error          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_studio_manuals_cat ON studio_manuals(category, id);
+
+CREATE TABLE IF NOT EXISTS studio_chunks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    manual_id   INTEGER NOT NULL REFERENCES studio_manuals(id) ON DELETE CASCADE,
+    page        INTEGER NOT NULL DEFAULT 1,
+    ord         INTEGER NOT NULL DEFAULT 0,
+    text        TEXT NOT NULL DEFAULT '',
+    embedding   TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_studio_chunks_manual ON studio_chunks(manual_id, ord);
+
 -- History of Cubase report imports (what changed each time)
 CREATE TABLE IF NOT EXISTS import_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -3,6 +3,51 @@ window.Studio = (() => {
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  /* Lightweight Markdown → HTML for assistant answers (escape first; no raw HTML). */
+  function formatMd(text) {
+    const lines = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
+    const html = [];
+    let inUl = false, inOl = false;
+    const closeLists = () => {
+      if (inUl) { html.push("</ul>"); inUl = false; }
+      if (inOl) { html.push("</ol>"); inOl = false; }
+    };
+    const inline = (s) => esc(s)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*(?!\*)([^*]+)\*(?!\*)/g, "$1<em>$2</em>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\[(\d+)\]/g, "<span class=\"cite-ref\">[$1]</span>");
+    for (const raw of lines) {
+      const line = raw.trimEnd();
+      const t = line.trim();
+      if (!t) { closeLists(); continue; }
+      const h = t.match(/^(#{1,3})\s+(.+)$/);
+      if (h) {
+        closeLists();
+        html.push(`<h4 class="md-h">${inline(h[2])}</h4>`);
+        continue;
+      }
+      const ul = t.match(/^[-*]\s+(.+)$/);
+      if (ul) {
+        if (inOl) { html.push("</ol>"); inOl = false; }
+        if (!inUl) { html.push("<ul>"); inUl = true; }
+        html.push(`<li>${inline(ul[1])}</li>`);
+        continue;
+      }
+      const ol = t.match(/^(\d+)[.)]\s+(.+)$/);
+      if (ol) {
+        if (inUl) { html.push("</ul>"); inUl = false; }
+        if (!inOl) { html.push("<ol>"); inOl = true; }
+        html.push(`<li>${inline(ol[2])}</li>`);
+        continue;
+      }
+      closeLists();
+      html.push(`<p>${inline(t)}</p>`);
+    }
+    closeLists();
+    return html.join("") || `<p>${esc(text)}</p>`;
+  }
+
   async function api(method, url, body) {
     const opts = { method, headers: {} };
     if (body instanceof FormData) opts.body = body;
@@ -27,6 +72,26 @@ window.Studio = (() => {
     el.textContent = msg;
     document.getElementById("toasts").appendChild(el);
     setTimeout(() => el.remove(), 3500);
+  }
+
+  /* Works over plain http too (navigator.clipboard needs a secure context). */
+  async function copyText(text) {
+    const s = String(text ?? "");
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(s);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = s;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+    } finally {
+      ta.remove();
+    }
   }
 
   /* ---- Undo for deletes. The server answers every delete with {undo: {id, label, kind}} and keeps the
@@ -319,5 +384,38 @@ window.Studio = (() => {
     window.addEventListener("pywebviewready", () => { const a = desktopApi(); if (a) cb(a); }, { once: true });
   };
 
-  return { esc, api, toast, offerUndo, openModal, askConfirm, projectModal, PROJECT_TYPES, fmtClock, fmtHMS, fmtHours, timeAgo, desktop, desktopApi };
+  // Sidebar Exit — desktop only; same as tray → Quit (window close alone only hides to tray).
+  desktop((d) => {
+    const wrap = document.getElementById("navQuitWrap");
+    const btn = document.getElementById("navQuit");
+    if (!wrap || !btn || typeof d.quit !== "function") return;
+    wrap.hidden = false;
+    btn.addEventListener("click", async () => {
+      const ok = await askConfirm({
+        title: "Quit Studio Portal?",
+        message: "This closes the app completely (same as Quit in the system tray). Closing the window alone only hides it to the tray.",
+        confirmLabel: "Quit",
+        danger: true,
+      });
+      if (!ok) return;
+      if (typeof Studio.stopAudio === "function") Studio.stopAudio();
+      try { await d.quit(); } catch (_) { /* window is closing */ }
+    });
+  });
+
+  /* Manual RAG status line (already escaped). Poll while status === "pending". */
+  function indexStatusHtml(m) {
+    if (m.status === "ready") {
+      const pages = m.pages || 0;
+      return `${pages} page${pages === 1 ? "" : "s"}, ${m.chunk_count || 0} chunks`;
+    }
+    if (m.status === "pending") {
+      const total = m.chunk_count || 0;
+      if (total > 0) return `Indexing… ${m.index_done || 0}/${total}`;
+      return "Extracting…";
+    }
+    return `Error: ${esc(m.error || "failed")}`;
+  }
+
+  return { esc, formatMd, api, toast, copyText, offerUndo, openModal, askConfirm, projectModal, PROJECT_TYPES, fmtClock, fmtHMS, fmtHours, timeAgo, desktop, desktopApi, indexStatusHtml };
 })();

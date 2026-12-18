@@ -469,6 +469,18 @@ def _track_fields(d, cur=None):
     }
 
 
+@bp.get("/api/tracks/recent")
+def tracks_recent():
+    """Short list for producer-chat track context (updated first, then newest)."""
+    out = rows(
+        "SELECT t.id, t.title, p.name AS project FROM tracks t "
+        "LEFT JOIN projects p ON p.id = t.project_id "
+        "WHERE (p.archived IS NULL OR p.archived = 0) "
+        "ORDER BY t.updated_at DESC, t.id DESC LIMIT 40"
+    )
+    return jsonify(out)
+
+
 @bp.get("/api/tracks/<int:tid>")
 def tracks_get(tid):
     return jsonify(_track_detail(tid))

@@ -42,6 +42,7 @@ def create_app(test_config=None) -> Flask:
     Path(app.config["UPLOAD_DIR"], "plugins").mkdir(parents=True, exist_ok=True)
     Path(app.config["UPLOAD_DIR"], "tracks").mkdir(parents=True, exist_ok=True)
     Path(app.config["UPLOAD_DIR"], "covers").mkdir(parents=True, exist_ok=True)
+    Path(app.config["UPLOAD_DIR"], "manuals").mkdir(parents=True, exist_ok=True)
 
     db.init_db(app)
     app.teardown_appcontext(db.close_db)
@@ -64,6 +65,7 @@ def create_app(test_config=None) -> Flask:
     @app.context_processor
     def inject_globals():
         from . import themes
+        from .version import APP_NAME, APP_VERSION
 
         appearance = db.get_setting("appearance", themes.DEFAULT_APPEARANCE)
         return {
@@ -71,6 +73,8 @@ def create_app(test_config=None) -> Flask:
             "nav_archived": projects.sidebar_projects(archived=True),
             "nav_collections": plugin_tools.sidebar_collections(),
             "theme_css": themes.style_block(appearance),
+            "app_name": APP_NAME,
+            "app_version": APP_VERSION,
         }
 
     @app.cli.command("import-plugins")

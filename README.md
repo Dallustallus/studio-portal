@@ -3,6 +3,10 @@
 A self-hosted web app (Python / Flask) to help with music production. It has a
 side menu of modules, a dark UI themed, and everything is stored locally in SQLite.
 
+**Version** is shown in the sidebar and under Settings → About. Release notes:
+[`VERSION.md`](VERSION.md) (Features / Changes / Bugs). The number lives in
+`app/version.py`.
+
 | Module | What it does |
 |--------|--------------|
 | **Projects & Tracks** | Kanban board for albums / EPs / singles and the tracks inside them. Drag cards between stages (Idea → Recording → Mix → Master → Complete). |
@@ -49,7 +53,7 @@ Cards show audio versions, open comments, logged time, a running-timer dot and h
 - **Failed plug-ins**: switching a plug-in to "failed" lets you write what goes wrong and records the date. *Reports → Failed* lists them with notes, **Copy list** and **Export CSV**, plus anything Cubase itself blocklisted in your last imported report.
 - **Duplicate finder** (*Reports → Duplicates*): *Same job* compares every plug-in with a given function tag (e.g. all 49 compressors), most-used first, with **Keep / Retire** buttons. *Look-alikes* finds plug-ins with the same or near-identical names (re-installs, old versions). `/plugins/?review=retire` lists everything marked Retire.
 - **Presets & notes**: save favourite settings per plug-in ("Vocal air: +3 dB at 12 kHz"). Preset names are searchable from the catalogue search box.
-- **Licence tracking**: type, where bought, price, purchase date, renewal / update date, serial and notes under *Licence & purchase* in the drawer. *Reports → Licences* shows totals and renewals due in the next 60 days (also flagged on the Home page) and exports CSV. Serial numbers are stored in the database but are not in the bulk plug-in list or any export. They are only loaded when you open that plug-in. They are stored as plain text, like everything else in the database and backup zip, so treat backups accordingly.
+- **Licence tracking**: type, where bought, price, purchase date, renewal / update date, serial and notes under *Licence & purchase* in the drawer. *Reports → Licences* shows totals and renewals due in the next 60 days (also flagged on the Home page) and exports CSV. Serial numbers are stored encrypted (Windows DPAPI) and are not in the bulk plug-in list or any export. They are only loaded when you open that plug-in.
 - **Fetch details**: *Fetch details* beside the Website field reads that page's description and preview image. You choose what to use; the description fills the form (press Save to keep it) and the image is added to the gallery. The server will only fetch public web addresses.
 - **Re-import diff**: *Settings → Plug-in catalogue → Preview changes* shows what a new report would add, change or no longer contain before anything is saved. Plug-ins that disappear are flagged **Missing** (never deleted, so your notes and images survive an uninstall and reinstall). Each import is logged under *Reports → Imports*.
 
@@ -99,6 +103,16 @@ and **Show in Explorer**. Window size and position are remembered between launch
 **Start with Windows**. A second launch is refused so the backup scheduler only runs once. Data folder: `./instance` if
 it exists, else `%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first empty data dir you can import an old
 `instance/` folder. `STUDIO_DEBUG=1` opens the developer tools.
+
+### Producer assistant (optional)
+
+Settings → Assistant configures an OpenAI-compatible local LLM (e.g. Unsloth). Plug-in drawers can **attach PDF manuals** and **Ask this plug-in** (answers with page citations). Needs:
+
+```
+pip install -r requirements-assistant.txt
+```
+
+(`pypdf` for text extraction; embeddings/chat use the server from Settings.)
 
 #### Compile a Windows `.exe` (PyInstaller)
 
@@ -400,6 +414,8 @@ new products, edit `KNOWN_PRODUCTS` / `NAME_RULES` in `app/services/cubase.py`.
 The app has **no authentication** and is intended for a trusted home / studio network.
 Don't expose port 5055 to the internet. If you need remote access, put it behind a VPN or a reverse proxy with auth.
 Uploads are restricted to image / audio file types and stored under random file names.
+
+**Secrets at rest (Windows):** the assistant API key and plug-in licence serials are encrypted with DPAPI for your Windows user. A stolen `studio.db` alone does not yield those values. Restoring a backup on the **same** Windows account works; on another PC or user those fields come back blank until you re-enter them. Other catalogue and project data remains plaintext in the database and backup zip.
 
 ---
 

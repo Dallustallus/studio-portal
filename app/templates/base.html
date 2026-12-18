@@ -98,9 +98,20 @@
 
       <div class="nav-sep"></div>
 
+      <a class="nav-item {{ 'active' if path == '/chat' }}" href="{{ url_for('core.chat_page') }}">{{ icon('spark') }}<span>Producer chat</span></a>
+
+      <div class="nav-sep"></div>
+
       <a class="nav-item {{ 'active' if path == '/activity' }}" href="{{ url_for('system.activity_page') }}">{{ icon('clock') }}<span>Activity</span></a>
       <a class="nav-item {{ 'active' if path.startswith('/settings') }}" href="{{ url_for('core.settings') }}">{{ icon('cog') }}<span>Settings</span></a>
     </nav>
+    <div class="sidebar-foot">
+      <div class="nav-sep"></div>
+      <div class="sidebar-version muted" title="See VERSION.md">v{{ app_version }}</div>
+      <div id="navQuitWrap" hidden>
+        <button class="nav-item" type="button" id="navQuit" title="Quit Studio Portal">{{ icon('power') }}<span>Exit</span></button>
+      </div>
+    </div>
   </aside>
 
   <main class="main">{% block content %}{% endblock %}</main>

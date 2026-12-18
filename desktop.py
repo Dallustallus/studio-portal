@@ -252,9 +252,22 @@ class Bridge:
 
     def __init__(self):
         self._window = None
+        self._do_quit = None  # set by _start_tray when the tray Quit handler exists
 
     def ping(self):
         return True
+
+    def quit(self):
+        """Fully exit the app (same as tray → Quit). Hiding the window alone does not quit."""
+        if callable(self._do_quit):
+            self._do_quit()
+            return {"ok": True}
+        try:
+            if self._window is not None:
+                self._window.destroy()
+        except Exception:
+            pass
+        return {"ok": True}
 
     def choose_file(self, kind="cpr"):
         """Native open dialog. Returns {path, modified} or None if cancelled."""
@@ -332,7 +345,7 @@ def _set_window_icon(window, icon_file: Path) -> None:
             user32.SendMessageW(hwnd, WM_SETICON, which, handle)
 
 
-def _start_tray(window, port: int, icon_file: Path | None):
+def _start_tray(window, port: int, icon_file: Path | None, bridge: Bridge | None = None):
     """Notification-area icon: show window, open browser, start with Windows, quit."""
     try:
         import pystray
@@ -361,10 +374,12 @@ def _start_tray(window, port: int, icon_file: Path | None):
     def toggle_startup(icon, item):
         _set_start_with_windows(not _start_with_windows_enabled())
 
+    tray_holder = {"icon": None}
+
     def quit_app(icon=None, item=None):
         state["quitting"] = True
         try:
-            icon.stop()
+            (icon or tray_holder["icon"]).stop()
         except Exception:
             pass
         try:
@@ -372,6 +387,9 @@ def _start_tray(window, port: int, icon_file: Path | None):
             window.destroy()
         except Exception:
             pass
+
+    if bridge is not None:
+        bridge._do_quit = quit_app
 
     menu = pystray.Menu(
         pystray.MenuItem("Open Studio Portal", show, default=True),
@@ -385,9 +403,10 @@ def _start_tray(window, port: int, icon_file: Path | None):
         pystray.MenuItem("Quit", quit_app),
     )
     tray = pystray.Icon("studio_portal", image, "Studio Portal", menu)
+    tray_holder["icon"] = tray
 
     def on_closing():
-        # Closing the window hides to the tray; Quit from the tray exits for real.
+        # Closing the window hides to the tray; Quit from the tray (or sidebar Exit) exits for real.
         if state["quitting"]:
             return True
         try:
@@ -439,9 +458,11 @@ def main():
         win_kwargs["x"] = geom["x"]
         win_kwargs["y"] = geom["y"]
 
+    from app.version import APP_NAME, APP_VERSION
+
     bridge = Bridge()
     bridge._window = webview.create_window(
-        "Studio Portal",
+        f"{APP_NAME} {APP_VERSION}",
         f"http://{HOST}:{port}/",
         js_api=bridge,
         **win_kwargs,
@@ -465,7 +486,7 @@ def main():
 
     bridge._window.events.resized += _on_resized
     bridge._window.events.moved += _on_moved
-    tray_bundle = _start_tray(bridge._window, port, icon)
+    tray_bundle = _start_tray(bridge._window, port, icon, bridge)
     try:
         webview.start(
             storage_path=str(data / "webview"),  # WebView2 profile (localStorage, cache) lives with the data

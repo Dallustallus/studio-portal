@@ -105,6 +105,10 @@ _MIGRATIONS = [
     ("projects", "cover_file", "TEXT NOT NULL DEFAULT ''"),
     ("projects", "upc", "TEXT NOT NULL DEFAULT ''"),
     ("projects", "release_date", "TEXT NOT NULL DEFAULT ''"),
+    ("studio_manuals", "source_path", "TEXT NOT NULL DEFAULT ''"),
+    ("studio_manuals", "source_mtime", "REAL NOT NULL DEFAULT 0"),
+    ("plugin_manuals", "index_done", "INTEGER NOT NULL DEFAULT 0"),
+    ("studio_manuals", "index_done", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -161,6 +165,11 @@ def init_db(app) -> None:
                 (tid, "Preview", fname, oname, size),
             )
             db.execute("UPDATE tracks SET audio_file = '', audio_name = '' WHERE id = ?", (tid,))
+
+        # Encrypt plaintext assistant API keys / licence serials (Windows DPAPI). Idempotent.
+        from .services import secrets
+
+        secrets.migrate_db(db)
         db.commit()
     finally:
         db.close()
