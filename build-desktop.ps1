@@ -14,15 +14,20 @@ python -m PyInstaller `
   --clean `
   --windowed `
   --name StudioPortal `
+  --icon "assets\studio-portal.ico" `
   --paths . `
   --add-data "app\templates;app\templates" `
   --add-data "app\static;app\static" `
   --add-data "app\schema.sql;app" `
+  --add-data "assets\studio-portal.ico;assets" `
   --hidden-import flask `
   --hidden-import jinja2 `
   --hidden-import werkzeug `
   --hidden-import click `
+  --hidden-import pystray `
+  --hidden-import PIL `
   --collect-all webview `
+  --collect-all pystray `
   desktop.py
 
 Write-Host ""

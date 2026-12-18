@@ -94,20 +94,88 @@ python desktop.py            # or pythonw desktop.py for no console window
 
 Same app and data in a native WebView2 window (port 5056, localhost only). In this mode you get native file/folder
 dialogs for Cubase `.cpr` paths, Cubase plug-in reports, backup folders and screenshot folders, plus **Open in Cubase**
-and **Show in Explorer**. Window size and position are remembered between launches. A second launch is refused so the
-backup scheduler only runs once. `run.py` keeps working for the browser. Data folder: `./instance` if it exists, else
-`%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first empty data dir you can import an old `instance/` folder.
-`STUDIO_DEBUG=1` opens the developer tools.
+and **Show in Explorer**. Window size and position are remembered between launches. Closing the window hides it to the
+**system tray** (Quit from the tray menu exits). The tray menu can also open the UI in a browser and toggle
+**Start with Windows**. A second launch is refused so the backup scheduler only runs once. Data folder: `./instance` if
+it exists, else `%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first empty data dir you can import an old
+`instance/` folder. `STUDIO_DEBUG=1` opens the developer tools.
 
-#### Build the `.exe`
+#### Compile a Windows `.exe` (PyInstaller)
+
+You need a working venv with the app already able to run (`python desktop.py`). From the project root in PowerShell:
 
 ```
+# 1. Activate the venv (if it isn't already)
+.\.venv\Scripts\activate
+
+# 2. Install desktop + build tools (Flask, pywebview, Pillow, pystray, PyInstaller)
 pip install -r requirements-build.txt
+
+# 3. Build (uses build-desktop.ps1)
 .\build-desktop.ps1
 ```
 
-Output: `dist\StudioPortal\StudioPortal.exe` (onedir). The frozen app stores data in `%APPDATA%\StudioPortal` unless
-`STUDIO_INSTANCE` is set. `build/` and `dist/` are git-ignored.
+What that does:
+
+- Runs **PyInstaller** in **onedir** mode (a folder of files, not a single huge exe — faster start, easier debugging)
+- Entry point: `desktop.py`
+- Bundles `app/templates`, `app/static`, `app/schema.sql`, and `assets/studio-portal.ico`
+- Sets the executable icon from `assets/studio-portal.ico`
+- Writes under `dist\` and `build\` (both git-ignored)
+
+**Output:** `dist\StudioPortal\StudioPortal.exe`
+
+Double-click that exe (or pin a shortcut to the taskbar). First run stores data in `%APPDATA%\StudioPortal` unless
+`STUDIO_INSTANCE` is set. To point it at your existing project `instance\` folder:
+
+```
+$env:STUDIO_INSTANCE="C:\python_scripts\studio_portal\instance"
+.\dist\StudioPortal\StudioPortal.exe
+```
+
+**Requirements on the PC that runs the exe:** Windows 10/11 with **WebView2** (Edge). That is already on most machines;
+if the window is blank, install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+**Rebuild** after code or asset changes by running `.\build-desktop.ps1` again (`--clean` wipes the previous build).
+
+To build by hand without the script:
+
+```
+python -m PyInstaller --noconfirm --clean --windowed --name StudioPortal `
+  --icon assets\studio-portal.ico --paths . `
+  --add-data "app\templates;app\templates" `
+  --add-data "app\static;app\static" `
+  --add-data "app\schema.sql;app" `
+  --add-data "assets\studio-portal.ico;assets" `
+  --collect-all webview --collect-all pystray `
+  desktop.py
+```
+
+(`;` in `--add-data` is the Windows separator; on other OSes PyInstaller uses `:`.)
+
+#### Background HTTP (no window)
+
+Use this when you want the portal in a normal browser without the desktop window. **Do not run this at the same time as
+`desktop.py`** — both would start the backup scheduler.
+
+```
+# localhost only (recommended)
+$env:HOST="127.0.0.1"
+$env:FLASK_DEBUG="0"
+pythonw run.py
+```
+
+Opens on http://127.0.0.1:5055. To start it at logon without a console window, Task Scheduler → Create Basic Task →
+trigger **At log on** → action **Start a program**:
+
+| Field | Value |
+|-------|--------|
+| Program | `C:\python_scripts\studio_portal\.venv\Scripts\pythonw.exe` |
+| Arguments | `run.py` |
+| Start in | `C:\python_scripts\studio_portal` |
+
+Set the task’s environment (or a tiny `run-hidden.cmd`) so `HOST=127.0.0.1` and `FLASK_DEBUG=0`. For LAN access set
+`HOST=0.0.0.0` and lock it down (see [Security](#security)); there is still no login.
 
 > There is no login. Only expose it on a trusted network (see [Security](#security)).
 
@@ -354,7 +422,7 @@ The plan is to wrap this in a Windows desktop app with **pywebview** (see ROADMA
 
 See **[ROADMAP.md](ROADMAP.md)** for what's done and what's planned next.
 
-## Running System
+## Running System in Linux
 
 ```text
 systemctl --user restart studio-portal   # after code changes

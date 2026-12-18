@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 
 HOST = "127.0.0.1"
@@ -26,6 +27,7 @@ OPENABLE = {".cpr", ".pdf"}  # files the page may ask us to open with their defa
 MUTEX_NAME = "Local\\StudioPortalDesktop"
 DEFAULT_SIZE = (1440, 900)
 MIN_SIZE = (1000, 650)
+STARTUP_NAME = "Studio Portal.lnk"
 
 
 def _bundle_root() -> Path:
@@ -33,6 +35,20 @@ def _bundle_root() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(sys._MEIPASS)
     return Path(__file__).resolve().parent
+
+
+def _icon_path() -> Path | None:
+    """App icon next to the script, in assets/, or inside the frozen bundle."""
+    candidates = [
+        _bundle_root() / "assets" / "studio-portal.ico",
+        Path(__file__).resolve().parent / "assets" / "studio-portal.ico",
+    ]
+    if getattr(sys, "frozen", False):
+        candidates.insert(0, Path(sys.executable).resolve().parent / "assets" / "studio-portal.ico")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
 
 
 def _data_dir() -> Path:
@@ -148,6 +164,55 @@ def _save_window_geometry(data: Path, state: dict) -> None:
         pass  # nicety only
 
 
+def _startup_dir() -> Path:
+    return Path(os.environ.get("APPDATA") or Path.home()) / r"Microsoft\Windows\Start Menu\Programs\Startup"
+
+
+def _startup_shortcut() -> Path:
+    return _startup_dir() / STARTUP_NAME
+
+
+def _start_with_windows_enabled() -> bool:
+    return _startup_shortcut().is_file()
+
+
+def _launch_command() -> tuple[str, str]:
+    """Return (target, arguments) for a Startup shortcut."""
+    if getattr(sys, "frozen", False):
+        return str(Path(sys.executable).resolve()), ""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    exe = str(pythonw if pythonw.is_file() else Path(sys.executable))
+    script = str(Path(__file__).resolve())
+    return exe, f'"{script}"'
+
+
+def _set_start_with_windows(enabled: bool) -> None:
+    link = _startup_shortcut()
+    if not enabled:
+        link.unlink(missing_ok=True)
+        return
+    target, args = _launch_command()
+    icon = _icon_path()
+    icon_loc = f"{icon},0" if icon else f"{target},0"
+    _startup_dir().mkdir(parents=True, exist_ok=True)
+    # WScript.Shell via PowerShell — no extra Windows dependency
+    ps = f"""
+$ws = New-Object -ComObject WScript.Shell
+$s = $ws.CreateShortcut('{str(link).replace("'", "''")}')
+$s.TargetPath = '{target.replace("'", "''")}'
+$s.Arguments = '{args.replace("'", "''")}'
+$s.WorkingDirectory = '{str(Path(target).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent).replace("'", "''")}'
+$s.IconLocation = '{icon_loc.replace("'", "''")}'
+$s.Description = 'Studio Portal'
+$s.Save()
+"""
+    subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+        check=False,
+        capture_output=True,
+    )
+
+
 def _maybe_import_data(data: Path) -> None:
     """If the data dir has no database yet, offer to import an old instance/ folder."""
     if (data / "studio.db").is_file():
@@ -239,6 +304,104 @@ class Bridge:
         return {"ok": True}
 
 
+def _set_window_icon(window, icon_file: Path) -> None:
+    """Set the small/large Win32 icons so the taskbar matches the tray (dev runs use python.exe otherwise)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception:
+        return
+    try:
+        hwnd = int(window.native.Handle.ToInt64())  # WinForms handle via pythonnet
+    except Exception:
+        try:
+            hwnd = int(window.native.Handle)
+        except Exception:
+            return
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x0010
+    WM_SETICON = 0x0080
+    ICON_SMALL, ICON_BIG = 0, 1
+    user32 = ctypes.windll.user32
+    LoadImage = user32.LoadImageW
+    LoadImage.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    LoadImage.restype = wintypes.HANDLE
+    path = str(icon_file)
+    for size, which in ((16, ICON_SMALL), (32, ICON_BIG)):
+        handle = LoadImage(None, path, IMAGE_ICON, size, size, LR_LOADFROMFILE)
+        if handle:
+            user32.SendMessageW(hwnd, WM_SETICON, which, handle)
+
+
+def _start_tray(window, port: int, icon_file: Path | None):
+    """Notification-area icon: show window, open browser, start with Windows, quit."""
+    try:
+        import pystray
+        from PIL import Image
+    except ImportError:
+        return None
+
+    if icon_file and icon_file.is_file():
+        image = Image.open(icon_file)
+    else:
+        image = Image.new("RGBA", (64, 64), (232, 93, 74, 255))
+
+    state = {"quitting": False}
+    url = f"http://{HOST}:{port}/"
+
+    def show(icon=None, item=None):
+        try:
+            window.show()
+            window.restore()
+        except Exception:
+            pass
+
+    def open_browser(icon=None, item=None):
+        webbrowser.open(url)
+
+    def toggle_startup(icon, item):
+        _set_start_with_windows(not _start_with_windows_enabled())
+
+    def quit_app(icon=None, item=None):
+        state["quitting"] = True
+        try:
+            icon.stop()
+        except Exception:
+            pass
+        try:
+            window.show()
+            window.destroy()
+        except Exception:
+            pass
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Open Studio Portal", show, default=True),
+        pystray.MenuItem("Open in browser", open_browser),
+        pystray.MenuItem(
+            "Start with Windows",
+            toggle_startup,
+            checked=lambda item: _start_with_windows_enabled(),
+        ),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Quit", quit_app),
+    )
+    tray = pystray.Icon("studio_portal", image, "Studio Portal", menu)
+
+    def on_closing():
+        # Closing the window hides to the tray; Quit from the tray exits for real.
+        if state["quitting"]:
+            return True
+        try:
+            window.hide()
+        except Exception:
+            pass
+        return False
+
+    window.events.closing += on_closing
+    threading.Thread(target=tray.run, name="studio-tray", daemon=True).start()
+    return tray, state
+
+
 def main():
     mutex = _acquire_singleton()
     if mutex is None:
@@ -267,6 +430,7 @@ def main():
 
     webview.settings["ALLOW_DOWNLOADS"] = True  # backups and CSV exports are downloads
     geom = _load_window_geometry(data)
+    icon = _icon_path()
     win_kwargs = {
         "width": geom.get("width", DEFAULT_SIZE[0]),
         "height": geom.get("height", DEFAULT_SIZE[1]),
@@ -283,6 +447,12 @@ def main():
         js_api=bridge,
         **win_kwargs,
     )
+    # pywebview 6 has no create_window(icon=…); set the Win32 icons after the window exists.
+    if icon:
+        def _apply_icon():
+            _set_window_icon(bridge._window, icon)
+
+        bridge._window.events.shown += _apply_icon
     # Track live size/position; write once after the window closes (avoids closing-event deadlocks).
     state = dict(geom)
     state.setdefault("width", win_kwargs["width"])
@@ -296,12 +466,18 @@ def main():
 
     bridge._window.events.resized += _on_resized
     bridge._window.events.moved += _on_moved
+    tray_bundle = _start_tray(bridge._window, port, icon)
     try:
         webview.start(
             storage_path=str(data / "webview"),  # WebView2 profile (localStorage, cache) lives with the data
             debug=os.environ.get("STUDIO_DEBUG") == "1",
         )
     finally:
+        if tray_bundle:
+            try:
+                tray_bundle[0].stop()
+            except Exception:
+                pass
         _save_window_geometry(data, state)
         server.shutdown()
         try:
