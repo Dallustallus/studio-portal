@@ -327,8 +327,35 @@ label.field > .lbl { display: block; font-size: .72rem; text-transform: uppercas
 .input.slim { padding: .25rem .5rem; font-size: .82rem; margin-top: .25rem; }
 .check-row { display: flex; align-items: center; gap: .5rem; font-size: .88rem; margin-bottom: .4rem; cursor: pointer; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
-.pl-used .pl-thumb { width: 3rem; height: 1.9rem; border-radius: 4px; background: var(--panel2) center/cover; flex: none; margin-top: .1rem; }
-.pl-add { margin-top: .8rem; }
+.pl-panel {
+  display: flex; flex-direction: column; gap: .75rem;
+  min-height: 0; max-height: calc(92vh - 14rem);
+}
+.pl-used {
+  flex: 1 1 auto; min-height: 0; max-height: 100%;
+  overflow-y: auto; padding-right: .15rem;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--panel2);
+}
+.pl-used li {
+  align-items: flex-start; gap: .75rem;
+  padding: .75rem .85rem; border-top: 1px solid var(--border);
+}
+.pl-used li:first-child { border-top: 0; }
+.pl-used .pl-thumb {
+  width: 3rem; height: 1.9rem; border-radius: 4px;
+  background: var(--panel) center/cover; flex: none; margin-top: .15rem;
+}
+.pl-used .input.slim { margin-top: .4rem; }
+.pl-empty { margin: 0; padding: .25rem 0; }
+.pl-add {
+  flex: none; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center;
+  padding-top: .15rem;
+}
+.pl-add .input { flex: 1 1 14rem; }
+.pl-suggest { max-height: 22rem; overflow: auto; margin: 0; }
+.pl-suggest li { padding: .45rem 0; border-bottom: 1px solid var(--border); }
+.pl-suggest li:last-child { border-bottom: 0; }
 
 /* ------------------------------------------------------------ search palette, shortcuts */
 .search-btn {

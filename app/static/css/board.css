@@ -136,6 +136,8 @@
 .tm-tab.active .tm-badge { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .tm-panes { padding: 1.25rem; overflow-y: auto; min-height: 27rem; max-height: calc(92vh - 11rem); }
 .tm-pane[hidden] { display: none !important; }
+.tm-pane:has(.pl-panel) { overflow: hidden; display: flex; flex-direction: column; }
+.tm-pane:has(.pl-panel) > #plRoot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tm-hint { font-size: .8rem; color: var(--muted); }
 .tm-locked { padding: 3rem 1rem; text-align: center; color: var(--muted); }
 .tm-locked p { margin: 0 0 1rem; }

@@ -11,6 +11,7 @@ Environment:
     STUDIO_DEBUG=1        open the WebView developer tools.
 """
 import datetime
+import json
 import os
 import shutil
 import socket
@@ -23,6 +24,8 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 5056
 OPENABLE = {".cpr", ".pdf"}  # files the page may ask us to open with their default program
 MUTEX_NAME = "Local\\StudioPortalDesktop"
+DEFAULT_SIZE = (1440, 900)
+MIN_SIZE = (1000, 650)
 
 
 def _bundle_root() -> Path:
@@ -110,6 +113,39 @@ def _import_instance(src: Path, dest: Path) -> None:
             if d.exists():
                 shutil.rmtree(d)
             shutil.copytree(s, d)
+
+
+def _window_state_path(data: Path) -> Path:
+    return data / "window.json"
+
+
+def _load_window_geometry(data: Path) -> dict:
+    """Restore last width/height/x/y from the data folder."""
+    try:
+        raw = json.loads(_window_state_path(data).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key in ("width", "height", "x", "y"):
+        val = raw.get(key)
+        if isinstance(val, (int, float)):
+            out[key] = int(val)
+    # keep sizes sensible
+    if "width" in out:
+        out["width"] = max(MIN_SIZE[0], min(out["width"], 10000))
+    if "height" in out:
+        out["height"] = max(MIN_SIZE[1], min(out["height"], 10000))
+    return out
+
+
+def _save_window_geometry(data: Path, state: dict) -> None:
+    path = _window_state_path(data)
+    try:
+        path.write_text(json.dumps(state, indent=0), encoding="utf-8")
+    except OSError:
+        pass  # nicety only
 
 
 def _maybe_import_data(data: Path) -> None:
@@ -230,21 +266,43 @@ def main():
     threading.Thread(target=server.serve_forever, name="studio-server", daemon=True).start()
 
     webview.settings["ALLOW_DOWNLOADS"] = True  # backups and CSV exports are downloads
+    geom = _load_window_geometry(data)
+    win_kwargs = {
+        "width": geom.get("width", DEFAULT_SIZE[0]),
+        "height": geom.get("height", DEFAULT_SIZE[1]),
+        "min_size": MIN_SIZE,
+    }
+    if "x" in geom and "y" in geom:
+        win_kwargs["x"] = geom["x"]
+        win_kwargs["y"] = geom["y"]
+
     bridge = Bridge()
     bridge._window = webview.create_window(
         "Studio Portal",
         f"http://{HOST}:{port}/",
         js_api=bridge,
-        width=1440,
-        height=900,
-        min_size=(1000, 650),
+        **win_kwargs,
     )
+    # Track live size/position; write once after the window closes (avoids closing-event deadlocks).
+    state = dict(geom)
+    state.setdefault("width", win_kwargs["width"])
+    state.setdefault("height", win_kwargs["height"])
+
+    def _on_resized(width, height):
+        state["width"], state["height"] = int(width), int(height)
+
+    def _on_moved(x, y):
+        state["x"], state["y"] = int(x), int(y)
+
+    bridge._window.events.resized += _on_resized
+    bridge._window.events.moved += _on_moved
     try:
         webview.start(
             storage_path=str(data / "webview"),  # WebView2 profile (localStorage, cache) lives with the data
             debug=os.environ.get("STUDIO_DEBUG") == "1",
         )
     finally:
+        _save_window_geometry(data, state)
         server.shutdown()
         try:
             import ctypes

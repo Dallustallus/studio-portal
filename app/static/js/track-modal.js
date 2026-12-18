@@ -308,19 +308,62 @@
         const used = new Set(plUsed.map((u) => u.plugin_id));
         const free = names.filter((n) => !used.has(n.id));
         root.innerHTML = `
-          <div class="tm-label tm-label-row"><span>Plug-ins used on this track</span><span class="cl-count">${plUsed.length || ""}</span></div>
-          ${plUsed.length ? `<ul class="plain-list pl-used">${plUsed.map((u) => `<li data-u="${u.id}">
-            <div class="pl-thumb" ${u.cover ? `style="background-image:url('${esc(u.cover)}')"` : ""}></div>
-            <div class="grow"><a href="/plugins/?open=${u.plugin_id}" target="_blank" rel="noopener"><b>${esc(u.plugin)}</b></a> <span class="muted">· ${esc(u.vendor || "Unknown vendor")}</span>
-              <input class="input slim" data-note value="${esc(u.note)}" placeholder="How you used it (optional)" maxlength="300"></div>
-            <button type="button" class="icon-btn" data-rm title="Remove">${XICON}</button></li>`).join("")}</ul>`
-            : `<p class="muted">Nothing logged yet. Add the plug-ins you used so you can see later what worked.</p>`}
-          <div class="pl-add"><input class="input" id="plPick" list="plNames" placeholder="Add a plug-in — start typing its name…" autocomplete="off">
-            <datalist id="plNames">${free.map((n) => `<option value="${esc(label(n))}">`).join("")}</datalist></div>`;
+          <div class="pl-panel">
+            <div class="tm-label tm-label-row"><span>Plug-ins used on this track</span><span class="cl-count">${plUsed.length || ""}</span></div>
+            ${plUsed.length ? `<ul class="plain-list pl-used">${plUsed.map((u) => `<li data-u="${u.id}">
+              <div class="pl-thumb" ${u.cover ? `style="background-image:url('${esc(u.cover)}')"` : ""}></div>
+              <div class="grow"><a href="/plugins/?open=${u.plugin_id}" target="_blank" rel="noopener"><b>${esc(u.plugin)}</b></a> <span class="muted">· ${esc(u.vendor || "Unknown vendor")}</span>
+                <input class="input slim" data-note value="${esc(u.note)}" placeholder="How you used it (optional)" maxlength="300"></div>
+              <button type="button" class="icon-btn" data-rm title="Remove">${XICON}</button></li>`).join("")}</ul>`
+              : `<p class="muted pl-empty">Nothing logged yet. Add the plug-ins you used so you can see later what worked.</p>`}
+            <div class="pl-add"><input class="input" id="plPick" list="plNames" placeholder="Add a plug-in — start typing its name…" autocomplete="off">
+              <datalist id="plNames">${free.map((n) => `<option value="${esc(label(n))}">`).join("")}</datalist>
+              <button type="button" class="btn sm" id="plSuggest" title="Scan the Cubase .cpr for plug-in names">Suggest from .cpr</button></div>
+          </div>`;
         updateBadges();
       };
       const reload = async () => { plUsed = await api("GET", `/api/tracks/${t.id}/plugins`); drawPl(); };
+      const suggestFromCpr = async () => {
+        const path = field("cubase_path").value.trim();
+        const btn = root.querySelector("#plSuggest");
+        if (btn) btn.disabled = true;
+        try {
+          const r = await api("POST", `/api/tracks/${t.id}/suggest-plugins`, path ? { path } : {});
+          const list = r.suggestions || [];
+          if (!list.length) {
+            toast("No catalogue plug-ins found in that .cpr (names are only heuristic)");
+            return;
+          }
+          const m = openModal({
+            title: "Suggested from Cubase project",
+            width: 560,
+            saveLabel: "Add selected",
+            html: `<p class="muted" style="margin-top:0">Found in <code class="ellipsis" style="display:inline;max-width:100%">${esc(r.path || path)}</code>.
+              Tick the ones you actually used — nothing is saved until you confirm. False positives are possible.</p>
+              <label class="check-row" style="margin-bottom:.5rem"><input type="checkbox" id="sgAll" checked> <span>Select all</span></label>
+              <ul class="plain-list pl-suggest">${list.map((s) => `<li>
+                <label class="check-row"><input type="checkbox" data-sg="${s.id}" checked>
+                  <span class="grow"><b>${esc(s.name)}</b> <span class="muted">· ${esc(s.vendor || "Unknown")}</span>
+                    <span class="muted" style="display:block;font-size:.78rem">${esc(s.evidence)} · ${Math.round(s.score * 100)}%</span></span>
+                </label></li>`).join("")}</ul>`,
+            onSave: async () => {
+              const ids = [...m.el.querySelectorAll("[data-sg]:checked")].map((el) => +el.dataset.sg);
+              if (!ids.length) return false;
+              for (const id of ids) await api("POST", "/api/usage", { plugin_id: id, track_id: t.id });
+              changed = true;
+              await reload();
+              toast(`Added ${ids.length} plug-in${ids.length === 1 ? "" : "s"}`);
+            },
+          });
+          m.el.querySelector("#sgAll").addEventListener("change", (e) => {
+            m.el.querySelectorAll("[data-sg]").forEach((cb) => { cb.checked = e.target.checked; });
+          });
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      };
       root.addEventListener("click", async (e) => {
+        if (e.target.closest("#plSuggest")) { e.preventDefault(); suggestFromCpr(); return; }
         const rm = e.target.closest("[data-rm]"); if (!rm) return;
         await api("DELETE", `/api/usage/${rm.closest("li").dataset.u}`); changed = true; reload();
       });

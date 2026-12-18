@@ -94,9 +94,10 @@ python desktop.py            # or pythonw desktop.py for no console window
 
 Same app and data in a native WebView2 window (port 5056, localhost only). In this mode you get native file/folder
 dialogs for Cubase `.cpr` paths, Cubase plug-in reports, backup folders and screenshot folders, plus **Open in Cubase**
-and **Show in Explorer**. A second launch is refused so the backup scheduler only runs once. `run.py` keeps working for
-the browser. Data folder: `./instance` if it exists, else `%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first
-empty data dir you can import an old `instance/` folder. `STUDIO_DEBUG=1` opens the developer tools.
+and **Show in Explorer**. Window size and position are remembered between launches. A second launch is refused so the
+backup scheduler only runs once. `run.py` keeps working for the browser. Data folder: `./instance` if it exists, else
+`%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first empty data dir you can import an old `instance/` folder.
+`STUDIO_DEBUG=1` opens the developer tools.
 
 #### Build the `.exe`
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from flask import (Blueprint, Response, abort, current_app, jsonify, render_template, request)
 
 from ..db import get_db, one, rows
-from ..services import activity, matching, trash, webfetch
+from ..services import activity, cpr, matching, trash, webfetch
 from .plugins import ALLOWED_IMG, _get
 
 bp = Blueprint("plugintools", __name__)
@@ -242,6 +242,34 @@ def usage_for_plugin(pid):
 @bp.get("/api/tracks/<int:tid>/plugins")
 def usage_for_track(tid):
     return jsonify(_fix_cover(_usage_rows("WHERE u.track_id = ?", (tid,))))
+
+
+@bp.post("/api/tracks/<int:tid>/suggest-plugins")
+def suggest_plugins_from_cpr(tid):
+    """Scan a Cubase .cpr and suggest catalogue plug-ins. Nothing is saved until the client POSTs /api/usage."""
+    tr = one("SELECT id, cubase_path FROM tracks WHERE id = ?", (tid,))
+    if not tr:
+        abort(404)
+    d = request.get_json(silent=True) or {}
+    path = Path(str(d.get("path") or tr.get("cubase_path") or "").strip()).expanduser()
+    if not path.is_file():
+        return jsonify(error="Cubase project file not found. Set the .cpr path on the Details tab first."), 400
+    if path.suffix.lower() != ".cpr":
+        return jsonify(error="That doesn’t look like a .cpr file."), 400
+    try:
+        # size guard — a few hundred MB projects are fine to string-scan; refuse absurd files
+        if path.stat().st_size > 80 * 1024 * 1024:
+            return jsonify(error="That .cpr is too large to scan here."), 400
+    except OSError as e:
+        return jsonify(error=str(e)), 400
+
+    plugins = rows("SELECT id, name, vendor FROM plugins")
+    used = {r["plugin_id"] for r in rows("SELECT plugin_id FROM plugin_usage WHERE track_id = ?", (tid,))}
+    try:
+        suggestions = cpr.suggest_from_path(path, plugins, exclude_ids=used)
+    except OSError as e:
+        return jsonify(error=str(e)), 400
+    return jsonify(path=str(path), suggestions=suggestions, already_logged=len(used))
 
 
 @bp.post("/api/usage")
