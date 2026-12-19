@@ -8,6 +8,8 @@ Environment:
                           source and it exists, otherwise %APPDATA%\\StudioPortal.
     STUDIO_DESKTOP_PORT   preferred local port (default 5056). A fixed port keeps the page's
                           localStorage (view settings etc.) between launches; a free one is used if it is busy.
+    HOST                  listen address override (same as browser mode). Otherwise Settings →
+                          Settings → Network, default 127.0.0.1.
     STUDIO_DEBUG=1        open the WebView developer tools.
 """
 import datetime
@@ -21,7 +23,7 @@ import threading
 import webbrowser
 from pathlib import Path
 
-HOST = "127.0.0.1"
+DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5056
 OPENABLE = {".cpr", ".pdf"}  # files the page may ask us to open with their default program
 MUTEX_NAME = "Local\\StudioPortalDesktop"
@@ -61,12 +63,12 @@ def _data_dir() -> Path:
     return Path(path)
 
 
-def _pick_port() -> int:
+def _pick_port(bind: str) -> int:
     want = int(os.environ.get("STUDIO_DESKTOP_PORT", DEFAULT_PORT))
     for port in (want, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
-                s.bind((HOST, port))
+                s.bind((bind, port))
                 return s.getsockname()[1]
             except OSError:
                 continue
@@ -345,7 +347,7 @@ def _set_window_icon(window, icon_file: Path) -> None:
             user32.SendMessageW(hwnd, WM_SETICON, which, handle)
 
 
-def _start_tray(window, port: int, icon_file: Path | None, bridge: Bridge | None = None):
+def _start_tray(window, port: int, icon_file: Path | None, bridge: Bridge | None = None, open_url: str | None = None):
     """Notification-area icon: show window, open browser, start with Windows, quit."""
     try:
         import pystray
@@ -359,7 +361,7 @@ def _start_tray(window, port: int, icon_file: Path | None, bridge: Bridge | None
         image = Image.new("RGBA", (64, 64), (232, 93, 74, 255))
 
     state = {"quitting": False}
-    url = f"http://{HOST}:{port}/"
+    url = open_url or f"http://{DEFAULT_HOST}:{port}/"
 
     def show(icon=None, item=None):
         try:
@@ -440,11 +442,22 @@ def main():
     from werkzeug.serving import make_server
 
     from app import create_app
+    from app.launcher import connect_host, resolve_bind
 
+    bind, _src = resolve_bind()
     app = create_app()
-    port = _pick_port()
-    server = make_server(HOST, port, app, threaded=True)
+    try:
+        port = _pick_port(bind)
+    except RuntimeError:
+        if bind == DEFAULT_HOST:
+            raise
+        bind = DEFAULT_HOST
+        port = _pick_port(bind)
+    os.environ["STUDIO_BOUND"] = bind
+    app.config["BOUND_HOST"] = bind
+    server = make_server(bind, port, app, threaded=True)
     threading.Thread(target=server.serve_forever, name="studio-server", daemon=True).start()
+    open_url = f"http://{connect_host(bind)}:{port}/"
 
     webview.settings["ALLOW_DOWNLOADS"] = True  # backups and CSV exports are downloads
     geom = _load_window_geometry(data)
@@ -463,7 +476,7 @@ def main():
     bridge = Bridge()
     bridge._window = webview.create_window(
         f"{APP_NAME} {APP_VERSION}",
-        f"http://{HOST}:{port}/",
+        open_url,
         js_api=bridge,
         **win_kwargs,
     )
@@ -486,7 +499,7 @@ def main():
 
     bridge._window.events.resized += _on_resized
     bridge._window.events.moved += _on_moved
-    tray_bundle = _start_tray(bridge._window, port, icon, bridge)
+    tray_bundle = _start_tray(bridge._window, port, icon, bridge, open_url)
     try:
         webview.start(
             storage_path=str(data / "webview"),  # WebView2 profile (localStorage, cache) lives with the data

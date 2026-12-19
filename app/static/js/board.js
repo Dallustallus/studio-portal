@@ -53,6 +53,14 @@
     const meta = [];
     if (t.bpm) meta.push(`<span>${t.bpm} BPM</span>`);
     if (t.musical_key) meta.push(`<span>${esc(t.musical_key)}</span>`);
+    if (t.latest_lufs != null) meta.push(`<span title="Latest bounce loudness">${Number(t.latest_lufs).toFixed(1)} LUFS</span>`);
+    if (t.bounce_width != null) {
+      const sp = t.bounce_spectral || {};
+      const tip = sp.low != null
+        ? `Stereo width · spectral L/M/H ${Math.round(sp.low)}/${Math.round(sp.mid)}/${Math.round(sp.high)}%`
+        : "Stereo width from Analyse bounce";
+      meta.push(`<span title="${esc(tip)}">W ${Math.round(Number(t.bounce_width) * 100)}%</span>`);
+    }
     if (cl.length) meta.push(`<span>${done} out of ${cl.length} complete</span>`);
     if (t.time_seconds >= 60) meta.push(`<span class="tc-time" title="Time logged">${ICON.clock} ${fmtHours(t.time_seconds)}</span>`);
     if (t.cubase_modified) meta.push(`<span title="Cubase project last saved ${esc(t.cubase_modified)}">CPR ${esc(timeAgo(t.cubase_modified))}</span>`);

@@ -200,7 +200,7 @@ label.field > .lbl { display: block; font-size: .72rem; text-transform: uppercas
 .empty { color: var(--muted); text-align: center; padding: 2rem 1rem; }
 
 /* ------------------------------------------------------------ settings */
-.settings-tabs { display: flex; gap: .3rem; margin-bottom: 1.2rem; border-bottom: 1px solid var(--border); }
+.settings-tabs { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: 1.2rem; border-bottom: 1px solid var(--border); }
 .tab { padding: .6rem 1rem; background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; font-weight: 600; color: var(--muted); display: flex; gap: .5rem; align-items: center; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 .tab-panel[hidden] { display: none; }
@@ -472,11 +472,21 @@ kbd {
   0%, 80%, 100% { opacity: .25; transform: translateY(0); }
   40% { opacity: 1; transform: translateY(-.12em); }
 }
+.chat-bubble .chat-stream { white-space: pre-wrap; margin: 0; }
 .chat-bubble p { margin: 0 0 .55rem; }
 .chat-bubble p:last-child { margin-bottom: 0; }
 .chat-bubble .md-h { margin: .75rem 0 .35rem; font-size: 1rem; }
 .chat-bubble ul, .chat-bubble ol { margin: 0 0 .55rem; padding-left: 1.25rem; }
+.chat-bubble .md-hr { border: 0; border-top: 1px solid var(--border); margin: .7rem 0; }
+.chat-bubble .md-table {
+  width: 100%; border-collapse: collapse; margin: 0 0 .7rem; font-size: .9rem;
+}
+.chat-bubble .md-table th, .chat-bubble .md-table td {
+  border: 1px solid var(--border); padding: .35rem .55rem; text-align: left; vertical-align: top;
+}
+.chat-bubble .md-table th { background: var(--panel2); font-weight: 700; }
 .chat-bubble .ask-cites { margin-top: .7rem; padding-top: .6rem; border-top: 1px solid var(--border); }
+.chat-bubble .ask-cites a { color: var(--accent); }
 .chat-meta { margin-top: .55rem; font-size: .8rem; }
 .chat-compose {
   flex: none; padding: .85rem 0 1.25rem;

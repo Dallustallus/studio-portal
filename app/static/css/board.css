@@ -213,6 +213,7 @@
 .ap-chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 
 .ap-stats { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem 1.4rem; margin: .8rem 0 1.15rem; font-size: .85rem; min-height: 1.4rem; }
+.ap-stat[title] { cursor: help; }
 .ap-stat i { font-style: normal; color: var(--muted); margin-right: .45rem; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
 .ap-stat b { font-family: var(--mono); font-size: 1.05rem; }
 .ap-stat em { font-style: normal; color: var(--muted); margin-left: .25rem; font-size: .75rem; }
@@ -251,6 +252,7 @@
 .ap-ver-label:hover { border-color: var(--border); }
 .ap-ver-label:focus { border-color: var(--accent); background: var(--panel); }
 .ap-ver-meta { font-family: var(--mono); font-size: .7rem; color: var(--muted); margin-top: .1rem; }
+.ap-analyse { flex: none; font-size: .72rem; padding: .2rem .45rem; white-space: nowrap; }
 .ap-ver-del:hover { color: var(--danger); }
 
 /* ---------------- credits ---------------- */

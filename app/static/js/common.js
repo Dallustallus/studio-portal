@@ -17,10 +17,41 @@ window.Studio = (() => {
       .replace(/(^|[^*])\*(?!\*)([^*]+)\*(?!\*)/g, "$1<em>$2</em>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\[(\d+)\]/g, "<span class=\"cite-ref\">[$1]</span>");
-    for (const raw of lines) {
-      const line = raw.trimEnd();
-      const t = line.trim();
+    const isSep = (t) => /^\|?[\s:|-]+\|[\s|:-]*\|?$/.test(t) && /-{3,}/.test(t);
+    const isRow = (t) => t.includes("|") && !/^[-*]\s+/.test(t);
+    const cells = (t) => {
+      let s = t.trim();
+      if (s.startsWith("|")) s = s.slice(1);
+      if (s.endsWith("|")) s = s.slice(0, -1);
+      return s.split("|").map((c) => c.trim());
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trimEnd().trim();
       if (!t) { closeLists(); continue; }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) {
+        closeLists();
+        html.push("<hr class=\"md-hr\">");
+        continue;
+      }
+      const next = (lines[i + 1] || "").trim();
+      if (isRow(t) && isSep(next)) {
+        closeLists();
+        const head = cells(t);
+        html.push("<table class=\"md-table\"><thead><tr>");
+        head.forEach((c) => html.push(`<th>${inline(c)}</th>`));
+        html.push("</tr></thead><tbody>");
+        i += 2;
+        while (i < lines.length) {
+          const row = lines[i].trim();
+          if (!row || !isRow(row) || isSep(row)) { i -= 1; break; }
+          html.push("<tr>");
+          cells(row).forEach((c) => html.push(`<td>${inline(c)}</td>`));
+          html.push("</tr>");
+          i += 1;
+        }
+        html.push("</tbody></table>");
+        continue;
+      }
       const h = t.match(/^(#{1,3})\s+(.+)$/);
       if (h) {
         closeLists();

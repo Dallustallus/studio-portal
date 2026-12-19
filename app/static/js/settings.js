@@ -1,6 +1,6 @@
 /* Settings page: tabs, live theme editor, stage manager, plug-in import. */
 (() => {
-  const { api, toast, esc, askConfirm, indexStatusHtml } = Studio;
+  const { api, toast, esc, askConfirm, indexStatusHtml, copyText } = Studio;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -264,6 +264,7 @@
   };
   const paintAssistant = (st) => {
     $("#asEnabled").checked = !!st.enabled;
+    $("#asWebSearch").checked = !!st.web_search;
     $("#asBaseUrl").value = st.base_url || "";
     $("#asApiKey").value = st.api_key || "";
     $("#asKeyHint").hidden = !st.has_key;
@@ -273,6 +274,7 @@
   };
   const assistantBody = () => ({
     enabled: $("#asEnabled").checked,
+    web_search: $("#asWebSearch").checked,
     base_url: $("#asBaseUrl").value.trim(),
     model: $("#asModel").disabled ? "" : $("#asModel").value.trim(),
     embedding_model: $("#asEmbedModel").disabled ? "" : $("#asEmbedModel").value.trim(),
@@ -490,6 +492,49 @@
     });
   });
   loadDataFolder();
+
+  /* ---------------- network bind ---------------- */
+  const paintBind = (st) => {
+    const cur = st.current || "127.0.0.1";
+    $("#bindCurrent").value = cur === "127.0.0.1" ? "This PC only (127.0.0.1)" : cur;
+    const sel = $("#bindPreferred");
+    const choices = Array.isArray(st.choices) ? st.choices : [];
+    const want = st.preferred || "127.0.0.1";
+    sel.innerHTML = choices.map((c) =>
+      `<option value="${esc(c.value)}"${c.value === want ? " selected" : ""}>${esc(c.label)}</option>`
+    ).join("");
+    if (want && ![...sel.options].some((o) => o.value === want)) {
+      sel.insertAdjacentHTML("beforeend", `<option value="${esc(want)}" selected>${esc(want)}</option>`);
+    }
+    const urls = st.urls || [];
+    $("#bindUrlField").hidden = !urls.length;
+    $("#bindUrl").value = urls[0] || "";
+    $("#bindUrlHint").textContent = urls.length > 1 ? `Also: ${urls.slice(1).join("  ")}` : (urls.length ? "Same Wi‑Fi / LAN. Windows Firewall may ask to allow Python the first time." : "");
+    let note = "";
+    if (st.env_override) note = "HOST is set in the environment — it overrides the saved preference until you unset it.";
+    else if (st.pending) note = `Restart the app to listen on ${st.pending}.`;
+    else if (st.lan) note = "LAN access is on. Anyone on this network who can open the address can use the portal.";
+    else note = "Only this PC can open the portal.";
+    $("#bindNote").textContent = note;
+  };
+  const loadBind = () => api("GET", "/api/bind").then(paintBind);
+  $("#bindSave").addEventListener("click", async () => {
+    paintBind(await api("PUT", "/api/bind", { bind: $("#bindPreferred").value }));
+    toast("Saved — restart to apply");
+  });
+  $("#bindLocal").addEventListener("click", async () => {
+    paintBind(await api("PUT", "/api/bind", { bind: "127.0.0.1" }));
+    toast("Saved — restart for this PC only");
+  });
+  $("#bindCopy").addEventListener("click", async () => {
+    const p = $("#bindUrl").value;
+    if (!p) return;
+    try {
+      await copyText(p);
+      toast("Address copied");
+    } catch (_) { toast("Couldn't copy", true); }
+  });
+  loadBind();
 
   /* ---------------- automatic backups, recycle bin ---------------- */
   const ab = { enabled: $("#abEnabled"), every: $("#abEvery"), weekday: $("#abWeekday"), hour: $("#abHour"), keep: $("#abKeep"), folder: $("#abFolder") };

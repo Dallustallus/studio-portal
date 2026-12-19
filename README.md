@@ -11,7 +11,7 @@ side menu of modules, a dark UI themed, and everything is stored locally in SQLi
 |--------|--------------|
 | **Projects & Tracks** | Kanban board for albums / EPs / singles and the tracks inside them. Drag cards between stages (Idea → Recording → Mix → Master → Complete). |
 | **Plug-in Catalogue** | A searchable "card catalogue" of every VST / VSTi in Cubase, with images, notes, ratings, function tags, collections, usage history, licences and housekeeping reports. |
-| **Settings** | Themes, board stages, Cubase import, automatic backups, recycle bin, export. |
+| **Settings** | Themes, board stages, Cubase import, network bind, automatic backups, recycle bin, export. |
 
 ---
 
@@ -31,7 +31,7 @@ The track editor is tabbed:
 | Tab | What's in it |
 |-----|--------------|
 | **Details** | Title, artist, project, stage, BPM, key, due date, notes, and the **Cubase project** link (file path + "last saved" date). |
-| **Audio** | Several **versions** per track ("Mix v1", "Mix v2", "Master"). Waveform with click-to-seek, drag-to-**loop**, **timestamped comments** ("snare too loud at 1:24", tick off when fixed), **A/B compare** two versions in sync with optional loudness matching, and a loudness readout (integrated LUFS to ITU-R BS.1770-4, sample peak, length). Space plays and pauses; `A` / `B` flip between compared versions. |
+| **Audio** | Several **versions** per track ("Mix v1", "Mix v2", "Master"). Waveform with click-to-seek, drag-to-**loop**, **timestamped comments** ("snare too loud at 1:24", tick off when fixed), **A/B compare** two versions in sync with optional loudness matching, and a loudness readout (integrated LUFS to ITU-R BS.1770-4, sample peak, length). Optional **Analyse bounce** (spectral balance, stereo width, estimated BPM/key — `pip install -r requirements-analyse.txt`). Space plays and pauses; `A` / `B` flip between compared versions. |
 | **Checklist** | To-dos with progress, plus **templates** (Recording, Mix, Master, Artwork, Metadata & release). Apply one in a click, or save the current list as a new template. |
 | **Credits** | Name, role and **split %** per person (with a running total), **ISRC** with format checking, and "copy credits as text". |
 | **Time** | **Start/stop timer** (keeps running if you close the window or reload; shown live in the top bar on every page), manual time entries, per-track totals. |
@@ -70,6 +70,7 @@ Cards show audio versions, open comments, logged time, a running-timer dot and h
 - **Project stages**: add, rename, recolour, drag to reorder, delete.
 - **Checklist templates**: edit the reusable checklists (one item per line).
 - **Plug-in catalogue**: import a Cubase report (with a preview of the changes), rebuild auto-tags.
+- **Network**: who can open the portal. Default is this PC only; optional LAN bind so a phone on the same network can use it (no login).
 - **Backup & export**: automatic backups, recently deleted items, export, manual download / restore of a zip of the database plus all uploaded images and audio.
 
 ---
@@ -106,7 +107,7 @@ it exists, else `%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first
 
 ### Producer assistant (optional)
 
-Settings → Assistant configures an OpenAI-compatible local LLM (e.g. Unsloth). Plug-in drawers can **attach PDF manuals** and **Ask this plug-in** (answers with page citations). Needs:
+Settings → Assistant configures an OpenAI-compatible local LLM (e.g. Unsloth). Plug-in drawers can **attach PDF manuals** and **Ask this plug-in** (answers with page citations). **Producer chat** can optionally search the public web (off until you tick it in Settings → Assistant); fetches stay on public addresses only and answers cite the pages. Needs:
 
 ```
 pip install -r requirements-assistant.txt
@@ -173,8 +174,7 @@ Use this when you want the portal in a normal browser without the desktop window
 `desktop.py`** — both would start the backup scheduler.
 
 ```
-# localhost only (recommended)
-$env:HOST="127.0.0.1"
+# localhost only (default)
 $env:FLASK_DEBUG="0"
 pythonw run.py
 ```
@@ -188,8 +188,8 @@ trigger **At log on** → action **Start a program**:
 | Arguments | `run.py` |
 | Start in | `C:\python_scripts\studio_portal` |
 
-Set the task’s environment (or a tiny `run-hidden.cmd`) so `HOST=127.0.0.1` and `FLASK_DEBUG=0`. For LAN access set
-`HOST=0.0.0.0` and lock it down (see [Security](#security)); there is still no login.
+Set the task’s environment (or a tiny `run-hidden.cmd`) so `FLASK_DEBUG=0`. For a phone on the same network, use
+**Settings → Network** (restart required) or set `HOST=0.0.0.0`. There is still no login — see [Security](#security).
 
 > There is no login. Only expose it on a trusted network (see [Security](#security)).
 
@@ -259,7 +259,7 @@ Environment variables (all optional):
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `HOST` | `0.0.0.0` | Interface to listen on. Use `127.0.0.1` for local only. |
+| `HOST` | unset | Listen address override. If unset, Settings → Network (default `127.0.0.1`). Use `0.0.0.0` for all interfaces. |
 | `PORT` | `5055` | Port. (5000 is used by `webftp` on this machine.) |
 | `FLASK_DEBUG` | `1` via `run.py`, `0` in the service | Debug mode / auto-reload. |
 | `STUDIO_INSTANCE` | `<project>/instance` | Folder holding the database and uploads. |
@@ -412,7 +412,8 @@ new products, edit `KNOWN_PRODUCTS` / `NAME_RULES` in `app/services/cubase.py`.
 ## Security
 
 The app has **no authentication** and is intended for a trusted home / studio network.
-Don't expose port 5055 to the internet. If you need remote access, put it behind a VPN or a reverse proxy with auth.
+Default listen address is this PC only. LAN access is opt-in (Settings → Network).
+Don't expose the port to the internet. If you need remote access, put it behind a VPN or a reverse proxy with auth.
 Uploads are restricted to image / audio file types and stored under random file names.
 
 **Secrets at rest (Windows):** the assistant API key and plug-in licence serials are encrypted with DPAPI for your Windows user. A stolen `studio.db` alone does not yield those values. Restoring a backup on the **same** Windows account works; on another PC or user those fields come back blank until you re-enter them. Other catalogue and project data remains plaintext in the database and backup zip.

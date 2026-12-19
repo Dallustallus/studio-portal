@@ -5,7 +5,6 @@
 {% block content %}
 <div class="page">
   <h1 class="page-title">Settings</h1>
-  <p class="page-sub">Customise how the portal looks and how your project board is laid out.</p>
 
   <div class="settings-tabs" role="tablist">
     <button class="tab active" data-tab="appearance">{{ icon('palette', 16) }} Appearance</button>
@@ -13,6 +12,7 @@
     <button class="tab" data-tab="templates">{{ icon('check', 16) }} Checklist templates</button>
     <button class="tab" data-tab="plugins">{{ icon('sliders', 16) }} Plug-in catalogue</button>
     <button class="tab" data-tab="assistant">{{ icon('spark', 16) }} Assistant</button>
+    <button class="tab" data-tab="network">{{ icon('wifi', 16) }} Network</button>
     <button class="tab" data-tab="backup">{{ icon('folder', 16) }} Backup &amp; export</button>
   </div>
 
@@ -20,7 +20,7 @@
   <section class="tab-panel stack" id="tab-appearance">
     <div class="card">
       <h2>Theme</h2>
-      <p class="desc">Pick a starting point. Changes preview instantly; press <b>Save</b> to keep them.</p>
+      <p class="desc">Press <b>Save</b> to keep setting.</p>
       <div class="preset-grid" id="presets">
         {% for id, p in presets.items() %}
         <button class="preset" type="button" data-preset="{{ id }}">
@@ -129,7 +129,9 @@
     <div class="card">
       <h2>Producer assistant</h2>
       <p class="desc">Optional local LLM (OpenAI-compatible API — Unsloth, LM Studio, Ollama, etc.). Off until you enable it here. Chat and embedding models share the base URL for now; embeddings are used when plug-in manuals land. The API key is encrypted in the database with Windows DPAPI for your user — a backup restored on another PC or Windows account will need the key entered again.</p>
-      <label class="check-row" style="margin-bottom:1rem"><input type="checkbox" id="asEnabled"> <span>Enable assistant</span></label>
+      <label class="check-row" style="margin-bottom:.65rem"><input type="checkbox" id="asEnabled"> <span>Enable assistant</span></label>
+      <label class="check-row" style="margin-bottom:1rem"><input type="checkbox" id="asWebSearch"> <span>Allow Producer chat to search the public web</span></label>
+      <p class="muted" style="margin-top:-.7rem;margin-bottom:1rem;font-size:.8rem">Off by default. When on, chat fetches public pages only (same safety rules as vendor-page fetch) and cites them as [n]. Ask this plug-in stays manuals-only.</p>
       <label class="field"><span class="lbl">Base URL</span>
         <input class="input" id="asBaseUrl" spellcheck="false" placeholder="http://127.0.0.1:8888/v1">
         <span class="muted" style="font-size:.8rem">LAN is fine, e.g. <code>http://192.168.0.10:8888/v1</code>. Include the port and <code>/v1</code>. Unsloth usually needs an API key.</span></label>
@@ -174,6 +176,30 @@
         <input type="file" id="studioManualFile" accept=".pdf,application/pdf" hidden>
         <button class="btn" type="button" id="studioManualPick">{{ icon('upload', 16) }} Attach one PDF</button>
         <span class="muted" id="studioManualStatus" style="font-size:.8rem"></span>
+      </div>
+    </div>
+  </section>
+
+  {# ============================ NETWORK ============================ #}
+  <section class="tab-panel stack" id="tab-network" hidden>
+    <div class="card" id="bindCard">
+      <h2>Network</h2>
+      <p class="desc">Who can open the portal. Default is <b>this PC only</b>. LAN access lets a phone or another computer on the same network use the app. There is still <b>no login</b> — only enable this on a network you trust. Restart after saving. Do not forward the port to the internet.</p>
+      <label class="field"><span class="lbl">In use now</span>
+        <input class="input" id="bindCurrent" readonly spellcheck="false"></label>
+      <label class="field"><span class="lbl">Use next time</span>
+        <select class="input" id="bindPreferred"></select>
+        <span class="muted" style="font-size:.8rem">Saved in <code>%APPDATA%\StudioPortal\launcher.json</code>. <code>HOST</code> in the environment overrides this until you unset it.</span></label>
+      <label class="field" id="bindUrlField" hidden><span class="lbl">Open from your phone</span>
+        <div class="file-picker" style="margin:0">
+          <input class="input" id="bindUrl" readonly spellcheck="false" style="flex:1">
+          <button class="btn" type="button" id="bindCopy">Copy</button>
+        </div>
+        <span class="muted" id="bindUrlHint" style="font-size:.8rem"></span></label>
+      <p class="muted" id="bindNote" style="margin:.4rem 0 0"></p>
+      <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:.9rem">
+        <button class="btn primary" type="button" id="bindSave">Save for next launch</button>
+        <button class="btn ghost" type="button" id="bindLocal">This PC only</button>
       </div>
     </div>
   </section>

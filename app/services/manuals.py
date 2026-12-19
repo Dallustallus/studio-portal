@@ -373,6 +373,13 @@ def _embed_texts(
     return out
 
 
+def _chat_messages(system: str, user: str) -> list[dict]:
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
 def _chat(settings: dict, system: str, user: str) -> str:
     root = asst._api_root(settings.get("base_url") or "")
     url = urljoin(root + "/", "chat/completions")
@@ -382,10 +389,7 @@ def _chat(settings: dict, system: str, user: str) -> str:
         api_key=settings.get("api_key") or "",
         body={
             "model": settings["model"],
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
+            "messages": _chat_messages(system, user),
             "temperature": 0.2,
         },
         timeout=120.0,
@@ -394,6 +398,67 @@ def _chat(settings: dict, system: str, user: str) -> str:
         return (payload["choices"][0]["message"]["content"] or "").strip()
     except (TypeError, KeyError, IndexError) as e:
         raise ValueError("Chat API returned an unexpected response.") from e
+
+
+def _chat_stream(settings: dict, system: str, user: str):
+    """Yield content deltas from an OpenAI-compatible streaming completion."""
+    import urllib.request
+
+    root = asst._api_root(settings.get("base_url") or "")
+    url = urljoin(root + "/", "chat/completions")
+    body = {
+        "model": settings["model"],
+        "messages": _chat_messages(system, user),
+        "temperature": 0.2,
+        "stream": True,
+    }
+    headers = {
+        "Accept": "text/event-stream",
+        "Content-Type": "application/json",
+        "User-Agent": "StudioPortal/assistant",
+    }
+    key = settings.get("api_key") or ""
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180.0) as resp:  # noqa: S310 — user-configured LLM URL
+            for raw in resp:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if line == "[DONE]":
+                    break
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                choices = payload.get("choices") or []
+                if not choices:
+                    continue
+                delta = (choices[0].get("delta") or {}).get("content")
+                if delta:
+                    yield delta
+                    continue
+                # Some servers ignore stream=true and return a full message once
+                msg = (choices[0].get("message") or {}).get("content")
+                if msg:
+                    yield msg
+    except Exception as e:
+        # Stream unsupported / broken mid-protocol — one-shot reply. Auth errors still raise.
+        import urllib.error
+
+        if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
+            raise
+        text = _chat(settings, system, user)
+        if text:
+            yield text
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

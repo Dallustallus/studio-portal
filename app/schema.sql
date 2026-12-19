@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS tracks (
 CREATE INDEX IF NOT EXISTS idx_tracks_stage   ON tracks(stage_id, position);
 CREATE INDEX IF NOT EXISTS idx_tracks_project ON tracks(project_id);
 
--- Several audio files ("versions") per track, with analysis done in the browser.
+-- Several audio files ("versions") per track.
+-- Loudness (LUFS / sample peak) is measured in the browser; optional "Analyse bounce"
+-- (librosa) adds spectral balance, stereo width, estimated BPM/key.
 CREATE TABLE IF NOT EXISTS track_audio (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     track_id       INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -65,6 +67,15 @@ CREATE TABLE IF NOT EXISTS track_audio (
     peak_db        REAL,
     analysis_ver   INTEGER NOT NULL DEFAULT 0, -- which loudness method produced lufs (see ANALYSIS_VERSION)
     peaks          TEXT NOT NULL DEFAULT '[]', -- JSON list of 0..1 values for the waveform
+    stereo_width   REAL,                      -- 0..1 from Analyse bounce (null if not run)
+    spectral_json  TEXT NOT NULL DEFAULT '', -- JSON {low,mid,high} energy % 
+    est_bpm        REAL,
+    est_key        TEXT NOT NULL DEFAULT '',
+    bounce_status  TEXT NOT NULL DEFAULT '', -- '' | pending | ready | error
+    bounce_error   TEXT NOT NULL DEFAULT '',
+    bounce_progress TEXT NOT NULL DEFAULT '', -- stage label while pending
+    bounce_pct     INTEGER NOT NULL DEFAULT 0, -- 0..100 while pending
+    bounce_analysed_at TEXT NOT NULL DEFAULT '',
     created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_audio_track ON track_audio(track_id, id);

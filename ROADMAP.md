@@ -15,6 +15,7 @@ Ideas are grouped by module. The order inside each group is roughly the order I'
 | ✅ | **Waveform player** | Waveform with click-to-seek, drag to set a loop region, play/stop with Space. |
 | ✅ | **Timestamped comments** | "Snare too loud at 1:24" — click to jump, tick off when fixed. Markers show on the waveform. |
 | ✅ | **Loudness readout** | Integrated loudness (LUFS, ITU-R BS.1770-4), sample peak and duration, calculated in the browser on upload. Verified against the standard's tables and the EBU Tech 3341 test signals. |
+| ✅ | **Analyse bounce** | On-demand button per audio version: spectral balance, stereo width, estimated BPM/key (`pip install -r requirements-analyse.txt`). Fills empty track BPM/key only. Card + Producer chat use the numbers. No true peak / LRA / spectrum graphs in v1. |
 | ✅ | **Cubase project link** | Path to the `.cpr`, plus a "last saved" date (read from the file you pick, or automatically if the path is visible to the server). Shown on cards. |
 | ✅ | **Release checklist templates** | Reusable checklists (Recording, Mix, Master, Artwork, Metadata & release) that you apply to a track in one click. Manage them in Settings; save any checklist as a template. |
 | ✅ | **Calendar & due-date view** | Month calendar, drag a track to another day to reschedule, "Unscheduled" list, overdue badges. |
@@ -53,7 +54,7 @@ Ideas are grouped by module. The order inside each group is roughly the order I'
 | ✅ | **Export** | CSV / JSON of plug-ins, tracks and everything; printable plug-in catalogue (vendor / function / collection). |
 | ✅ | **Housekeeping** | `.gitignore`, git repo, automated tests (`tests/`). |
 | — | ~~Mobile layout~~ | Not planned: the app is heading for a desktop window (Phase 5). |
-| — | ~~Optional login~~ | Not planned: a local desktop app doesn't need one. Keep it on a trusted network until then. |
+| — | ~~Optional login~~ | Not planned: a local desktop app doesn't need one. LAN bind is opt-in; keep it on a trusted network. |
 
 ---
 
@@ -79,6 +80,7 @@ The same Flask app, shown in a native window instead of a browser tab, with acce
 | | Feature | Notes |
 |---|---------|-------|
 | ✅ | **Window launcher** | `desktop.py`: pywebview + Werkzeug on 127.0.0.1:5056; closing the window stops the server. Single-instance mutex. |
+| ✅ | **LAN bind (optional)** | Settings → Network. Default localhost. Opt-in LAN so a phone on the same network can open the portal. Restart required. No login — trusted network only. |
 | ✅ | **Open in Cubase** | Track modal: Open in Cubase + Show in Explorer via the pywebview bridge. |
 | ✅ | **Last saved from the file** | Server reads `.cpr` mtime when the path exists; board reloads every 60s while visible (skips open modals). |
 | ✅ | **Native file dialogs** | `.cpr`, Cubase report `.txt`, auto-backup folder, bulk screenshot folder (browser file inputs remain as fallback). |
@@ -99,11 +101,12 @@ An optional chat that answers from **manuals you attach to plug-ins** and your c
 | ✅ | **Chat server setting** | Settings → Assistant: base URL, chat model, embedding model (default `nomic-embed-text`), optional key, enable toggle, connection test. Off until configured. Same base URL for chat + embeddings for now. |
 | ✅ | **Manuals on plug-ins** | Attach PDF(s) in the plug-in drawer; stored under `uploads/manuals/`. Chunk + page numbers; embeddings via the assistant `/v1/embeddings` into SQLite. Optional `pypdf` (`requirements-assistant.txt`). |
 | ✅ | **Ask this plug-in** | Box in the plug-in drawer; answers only from that plug-in’s manuals, with citations (manual + page). Requires assistant enabled + at least one ready manual. |
-| ✅ | **Producer chat** | Sidebar **Producer chat** (`/chat`): full-page ChatGPT-style UI; catalogue + optional track context + manuals RAG; citations when manuals hit. Shortcut: `g` then `j`. Current thread kept in sessionStorage when you leave the page. |
+| ✅ | **Producer chat** | Sidebar **Producer chat** (`/chat`): full-page ChatGPT-style UI; catalogue + optional track context + manuals RAG; citations when manuals hit. Shortcut: `g` then `j`. Replies stream as the model writes. Current thread kept in sessionStorage when you leave the page. |
 | ✅ | **Studio manuals** | Settings → Assistant: attach PDFs or watch a docs folder (recursive). Category from subfolder names (`Cubase` / `Mastering` / …); retag in the list. Auto re-scan ~5 min when watch is on. Producer chat uses these + plug-in manuals. |
-| ⬜ | **Save the answer** | Button to save as preset note / collection entry — never automatic. |
+| ⬜ | **Save the answer** | User buttons on a chat reply (never automatic): (1) **Save as preset / collection note**; (2) **Add to track comments** when Track context is set (timed notes when the answer includes times, otherwise general notes on the latest/selected version). Both are wanted; order flexible — comments can ship second. |
 | ⬜ | **Chat threads (optional)** | Named / dated past chats you can reopen — only if session restore isn’t enough; keep light (local list, not a full ChatGPT sidebar). |
-| ⬜ | **Grounding rules** | Cite sources; say when advice is general / unsourced. |
+| ✅ | **Grounding rules** | Cite manuals only when they apply. Bounce/mix questions use LUFS/peak/width/spectrum from the track; say when advice is general. Chat cannot hear audio. |
+| ✅ | **Web search (optional)** | Settings → Assistant: **Allow Producer chat to search the public web**. Off by default. Public addresses only (same SSRF rules as vendor-page fetch). Citations include the page URL. Ask this plug-in stays manuals-only. |
 | ⬜ | **Fine-tune (later)** | Unsloth for style / tool use, not for memorising manuals. |
 
 ---

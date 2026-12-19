@@ -166,6 +166,14 @@ def _track(r: dict) -> dict:
     r["running"] = bool(r.get("running_since"))
     r.pop("audio_file", None)
     r.pop("audio_name", None)
+    sp = {}
+    raw = (r.get("bounce_spectral") or "").strip()
+    if raw:
+        try:
+            sp = json.loads(raw)
+        except json.JSONDecodeError:
+            sp = {}
+    r["bounce_spectral"] = sp if isinstance(sp, dict) else {}
     _cubase_info(r)
     return r
 
@@ -177,14 +185,27 @@ _TRACK_SELECT = (
     "(SELECT COUNT(*) FROM track_comments c WHERE c.track_id = t.id AND c.done = 0) AS open_comments, "
     "(SELECT COALESCE(SUM(seconds), 0) FROM time_entries e "
     "   WHERE e.track_id = t.id AND e.ended_at IS NOT NULL) AS time_seconds, "
-    "(SELECT started_at FROM time_entries e WHERE e.track_id = t.id AND e.ended_at IS NULL LIMIT 1) AS running_since "
+    "(SELECT started_at FROM time_entries e WHERE e.track_id = t.id AND e.ended_at IS NULL LIMIT 1) AS running_since, "
+    "(SELECT a.lufs FROM track_audio a WHERE a.track_id = t.id ORDER BY a.id DESC LIMIT 1) AS latest_lufs, "
+    "(SELECT a.stereo_width FROM track_audio a WHERE a.track_id = t.id AND a.bounce_status = 'ready' "
+    " ORDER BY a.id DESC LIMIT 1) AS bounce_width, "
+    "(SELECT a.spectral_json FROM track_audio a WHERE a.track_id = t.id AND a.bounce_status = 'ready' "
+    " ORDER BY a.id DESC LIMIT 1) AS bounce_spectral "
     "FROM tracks t LEFT JOIN projects p ON p.id = t.project_id "
 )
 
 
 def _version(r: dict, with_peaks: bool = True) -> dict:
-    peaks = json.loads(r.get("peaks") or "[]") if with_peaks else []
-    return {
+    stored_peaks = json.loads(r.get("peaks") or "[]")
+    peaks = stored_peaks if with_peaks else []
+    spectral = {}
+    raw_sp = (r.get("spectral_json") or "").strip()
+    if raw_sp:
+        try:
+            spectral = json.loads(raw_sp)
+        except json.JSONDecodeError:
+            spectral = {}
+    out = {
         "id": r["id"],
         "track_id": r["track_id"],
         "label": r["label"],
@@ -196,9 +217,25 @@ def _version(r: dict, with_peaks: bool = True) -> dict:
         "peak_db": r["peak_db"],
         "peaks": peaks,
         # older measurements (approximate method) count as not analysed, so they are re-measured once
-        "analysed": bool(peaks) and r["duration"] is not None and (r.get("analysis_ver") or 0) >= ANALYSIS_VERSION,
+        # Use stored peaks even for lite polls — empty `peaks` in the payload must not mean "not analysed".
+        "analysed": bool(stored_peaks) and r["duration"] is not None and (r.get("analysis_ver") or 0) >= ANALYSIS_VERSION,
+        "stereo_width": r.get("stereo_width"),
+        "spectral": spectral if isinstance(spectral, dict) else {},
+        "est_bpm": r.get("est_bpm"),
+        "est_key": r.get("est_key") or "",
+        "bounce_status": r.get("bounce_status") or "",
+        "bounce_error": r.get("bounce_error") or "",
+        "bounce_progress": r.get("bounce_progress") or "",
+        "bounce_pct": int(r.get("bounce_pct") or 0),
+        "bounce_analysed_at": r.get("bounce_analysed_at") or "",
         "created_at": r["created_at"],
     }
+    # So the open track modal can refresh Details BPM/key after Analyse bounce
+    tr = one("SELECT bpm, musical_key FROM tracks WHERE id = ?", (r["track_id"],))
+    if tr:
+        out["track_bpm"] = tr["bpm"]
+        out["track_musical_key"] = tr.get("musical_key") or ""
+    return out
 
 
 def _track_detail(tid: int) -> dict:
@@ -649,6 +686,32 @@ def versions_delete(vid):
     activity.log("audio", "Deleted audio version", label, f"on {t['title']}" if t else "")
     db.commit()
     return jsonify(ok=True, undo=u)
+
+
+@bp.post("/api/versions/<int:vid>/analyse")
+def versions_analyse(vid):
+    """On-demand Analyse bounce (spectral / width / BPM / key). Optional librosa deps."""
+    from ..services import bounce_analyse as ba
+
+    cur = one("SELECT id FROM track_audio WHERE id = ?", (vid,))
+    if not cur:
+        abort(404)
+    try:
+        row = ba.start_analyse(vid)
+    except LookupError:
+        abort(404)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    return jsonify(_version(row))
+
+
+@bp.get("/api/versions/<int:vid>")
+def versions_get(vid):
+    cur = one("SELECT * FROM track_audio WHERE id = ?", (vid,))
+    if not cur:
+        abort(404)
+    lite = request.args.get("lite") in ("1", "true", "yes")
+    return jsonify(_version(cur, with_peaks=not lite))
 
 
 # ---- timestamped comments

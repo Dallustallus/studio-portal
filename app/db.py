@@ -67,7 +67,7 @@ DEFAULT_TEMPLATES = [
 
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE"])
+        g.db = sqlite3.connect(current_app.config["DATABASE"], timeout=30)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
@@ -109,6 +109,15 @@ _MIGRATIONS = [
     ("studio_manuals", "source_mtime", "REAL NOT NULL DEFAULT 0"),
     ("plugin_manuals", "index_done", "INTEGER NOT NULL DEFAULT 0"),
     ("studio_manuals", "index_done", "INTEGER NOT NULL DEFAULT 0"),
+    ("track_audio", "stereo_width", "REAL"),
+    ("track_audio", "spectral_json", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "est_bpm", "REAL"),
+    ("track_audio", "est_key", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "bounce_status", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "bounce_error", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "bounce_analysed_at", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "bounce_progress", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "bounce_pct", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -128,7 +137,7 @@ def _schema_path() -> Path:
 def init_db(app) -> None:
     """Create tables, apply additive migrations and seed defaults. Safe to run repeatedly."""
     schema = _schema_path().read_text(encoding="utf-8")
-    db = sqlite3.connect(app.config["DATABASE"])
+    db = sqlite3.connect(app.config["DATABASE"], timeout=30)
     try:
         # columns first, so schema statements that reference them (indexes) never fail
         existing = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

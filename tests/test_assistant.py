@@ -41,6 +41,7 @@ class AssistantApi(AppCase):
         self.assertEqual(body["embedding_model"], "nomic-embed-text")
         self.assertFalse(body["has_key"])
         self.assertEqual(body["api_key"], "")
+        self.assertFalse(body["web_search"])
 
     def test_put_and_mask(self):
         r = self.c.put(
@@ -51,6 +52,7 @@ class AssistantApi(AppCase):
                 "model": "test-model",
                 "embedding_model": "bge-small",
                 "api_key": "tok-abc",
+                "web_search": True,
             },
         )
         self.assertEqual(r.status_code, 200, r.data)
@@ -59,6 +61,7 @@ class AssistantApi(AppCase):
         self.assertEqual(body["base_url"], "http://127.0.0.1:9999/v1")
         self.assertEqual(body["model"], "test-model")
         self.assertEqual(body["embedding_model"], "bge-small")
+        self.assertTrue(body["web_search"])
         self.assertTrue(body["has_key"])
         self.assertEqual(body["api_key"], "••••••••")
 
@@ -72,6 +75,7 @@ class AssistantApi(AppCase):
         ).get_json()
         self.assertTrue(kept["has_key"])
         self.assertEqual(kept["model"], "m2")
+        self.assertTrue(kept["web_search"])
 
     def test_connection_ok(self):
         payload = {"data": [{"id": "llama-8b"}, {"id": "other"}]}

@@ -1,8 +1,10 @@
 import tempfile
 from pathlib import Path
 
-from flask import (Blueprint, abort, current_app, g, jsonify, render_template, request,
-                   send_file)
+import json
+
+from flask import (Blueprint, Response, abort, current_app, g, jsonify, render_template, request,
+                   send_file, stream_with_context)
 
 from .. import themes
 from ..db import close_db, get_db, get_setting, init_db, one, rows, set_setting
@@ -118,8 +120,25 @@ def assistant_chat():
         tid = int(tid) if tid not in (None, "") else None
     except (TypeError, ValueError):
         tid = None
+    question = d.get("question") or ""
+    if d.get("stream"):
+        def events():
+            try:
+                for ev in producer_chat.chat_stream(question, track_id=tid):
+                    yield f"data: {json.dumps(ev)}\n\n"
+            except ValueError as e:
+                yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            except Exception as e:
+                current_app.logger.exception("producer chat stream failed")
+                yield f"data: {json.dumps({'error': str(e) or 'Chat failed.'})}\n\n"
+
+        return Response(
+            stream_with_context(events()),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
     try:
-        return jsonify(producer_chat.chat(d.get("question") or "", track_id=tid))
+        return jsonify(producer_chat.chat(question, track_id=tid))
     except ValueError as e:
         return jsonify(error=str(e)), 400
     except Exception as e:
@@ -243,6 +262,49 @@ def data_folder_put():
             return jsonify(error=str(e)), 400
         launcher.write_preferred_instance(str(path))
     return jsonify(launcher.data_folder_status(Path(current_app.instance_path)) | {"ok": True})
+
+
+def _request_port() -> int | None:
+    host = request.host or ""
+    if host.startswith("["):
+        return None
+    if ":" in host:
+        try:
+            return int(host.rsplit(":", 1)[-1])
+        except ValueError:
+            return None
+    raw = request.environ.get("SERVER_PORT")
+    try:
+        return int(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------- network bind
+@bp.get("/api/bind")
+def bind_get():
+    from .. import launcher
+
+    return jsonify(launcher.bind_status(_request_port(), current_app.config.get("BOUND_HOST")))
+
+
+@bp.put("/api/bind")
+def bind_put():
+    """Remember a listen address for the *next* launch. Does not rebind the live server."""
+    from .. import launcher
+
+    d = request.get_json(silent=True) or {}
+    if "bind" not in d:
+        return jsonify(error="Send {bind: \"127.0.0.1\"} or another listed address."), 400
+    host = launcher.normalise_bind(str(d.get("bind") or ""))
+    allowed = set(launcher.allowed_binds())
+    preferred = launcher.read_preferred_bind()
+    if preferred:
+        allowed.add(preferred)
+    if not host or host not in allowed:
+        return jsonify(error="Choose this PC only, all interfaces, or an address on this machine."), 400
+    launcher.write_preferred_bind(host)
+    return jsonify(launcher.bind_status(_request_port(), current_app.config.get("BOUND_HOST")) | {"ok": True})
 
 
 # --------------------------------------------------------------- backup API

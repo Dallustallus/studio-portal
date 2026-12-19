@@ -420,13 +420,37 @@
       const v = view();
       const box = $("#apStats");
       if (!v) { box.innerHTML = ""; return; }
-      if (failed.has(v.id) && !v.analysed) { box.innerHTML = `<span class="muted">Waveform and loudness aren't available for this file type in your browser, but it will still play.</span>`; return; }
-      if (analysing.has(v.id) || (!v.analysed && !failed.has(v.id))) { box.innerHTML = `<span class="muted">Analysing loudness…</span>`; return; }
+      if (failed.has(v.id) && !v.analysed) {
+        box.innerHTML = `<span class="muted">Waveform and loudness aren't available for this file type in your browser, but it will still play.</span>`;
+        return;
+      }
+      const loudPending = analysing.has(v.id) || (v.lufs == null && !v.analysed && !failed.has(v.id));
+      const bounceBits = [];
+      if (v.bounce_status === "ready") {
+        if (v.stereo_width != null) bounceBits.push(`<span class="ap-stat" title="Stereo width from mid/side energy. 0% is mono; higher is wider."><i>Width</i><b>${Math.round(v.stereo_width * 100)}</b><em>%</em></span>`);
+        const sp = v.spectral || {};
+        if (sp.low != null) bounceBits.push(`<span class="ap-stat" title="Share of energy below 250 Hz / 250 Hz–4 kHz / above 4 kHz."><i>Low/Mid/High</i><b>${Math.round(sp.low)}/${Math.round(sp.mid)}/${Math.round(sp.high)}</b><em>%</em></span>`);
+        if (v.est_bpm != null) bounceBits.push(`<span class="ap-stat" title="BPM estimated from this bounce. Track BPM is filled only if it was empty."><i>Est. BPM</i><b>${Math.round(v.est_bpm)}</b></span>`);
+        if (v.est_key) bounceBits.push(`<span class="ap-stat" title="Key estimated from this bounce. Track key is filled only if it was empty."><i>Est. key</i><b>${esc(v.est_key)}</b></span>`);
+      } else if (v.bounce_status === "pending") {
+        const pct = Number(v.bounce_pct) || 0;
+        const label = v.bounce_progress || "Analysing bounce…";
+        bounceBits.push(`<span class="muted" title="Analyse bounce is running on the full file.">${esc(label)}${pct ? ` · ${pct}%` : ""}</span>`);
+      } else if (v.bounce_status === "error") {
+        bounceBits.push(`<span class="muted" title="${esc(v.bounce_error || "error")}">Bounce analyse failed: ${esc(v.bounce_error || "error")}</span>`);
+      }
+      // Don't hide bounce stats while browser loudness is still chewing a large WAV
+      const loudTip = loudPending
+        ? "Large WAVs can take a few minutes to measure loudness in the browser."
+        : "Integrated loudness, ITU-R BS.1770-4. Streaming targets are around -14 LUFS.";
+      const loudBlock = loudPending
+        ? `<span class="muted" title="${esc(loudTip)}">Analysing loudness…</span>`
+        : `<span class="ap-stat" title="${esc(loudTip)}"><i>Loudness</i><b>${v.lufs == null ? "–" : v.lufs.toFixed(1)}</b><em>LUFS</em></span>
+        <span class="ap-stat" title="Sample peak (not true peak), in dBFS."><i>Peak</i><b>${fmtDb(v.peak_db)}</b><em>dBFS</em></span>
+        <span class="ap-stat" title="Duration of this audio version."><i>Length</i><b>${fmtClock(v.duration)}</b></span>`;
       box.innerHTML = `
-        <span class="ap-stat"><i>Loudness</i><b>${v.lufs == null ? "–" : v.lufs.toFixed(1)}</b><em>LUFS</em></span>
-        <span class="ap-stat"><i>Peak</i><b>${fmtDb(v.peak_db)}</b><em>dBFS</em></span>
-        <span class="ap-stat"><i>Length</i><b>${fmtClock(v.duration)}</b></span>
-        <span class="ap-stat-note muted">integrated, ITU-R BS.1770-4 · streaming targets are around -14 LUFS</span>`;
+        ${loudBlock}
+        ${bounceBits.join("")}`;
     }
 
     /* ---------- comments ---------- */
@@ -481,13 +505,22 @@
     function paintVersions() {
       $("#apVerCount").textContent = versions.length > 1 ? `${versions.length} versions` : "";
       $("#apVersions").innerHTML = versions.map((v) => {
+        const bounceHint = v.bounce_status === "ready"
+          ? (v.stereo_width != null ? `width ${Math.round(v.stereo_width * 100)}%` : "bounce OK")
+          : v.bounce_status === "pending"
+            ? (v.bounce_pct ? `analysing ${v.bounce_pct}%` : (v.bounce_progress || "analysing…"))
+          : v.bounce_status === "error" ? "analyse failed" : null;
         const meta = [
           v.lufs != null ? `${v.lufs.toFixed(1)} LUFS` : null,
           v.peak_db != null ? `peak ${fmtDb(v.peak_db)} dB` : null,
+          bounceHint,
           v.duration ? fmtClock(v.duration) : null,
           fmtSize(v.size),
           timeAgo((v.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10)),
         ].filter(Boolean).join(" · ");
+        const analyseLabel = v.bounce_status === "pending"
+          ? (v.bounce_pct ? `${v.bounce_pct}%` : "…")
+          : v.bounce_status === "ready" ? "Re-analyse" : "Analyse";
         return `
         <div class="ap-ver ${v.id === slotA ? "is-a" : ""} ${v.id === slotB ? "is-b" : ""}" data-id="${v.id}">
           <div class="ap-slots">
@@ -498,11 +531,61 @@
             <input class="ap-ver-label" value="${esc(v.label)}" maxlength="60" aria-label="Version name">
             <div class="ap-ver-meta">${esc(meta)}</div>
           </div>
+          <button type="button" class="btn sm ap-analyse" data-analyse ${v.bounce_status === "pending" ? "disabled" : ""} title="Spectral balance, stereo width, estimated BPM/key (optional librosa)">${analyseLabel}</button>
           <a class="icon-btn" href="${esc(v.url)}" download="${esc(v.original_name || v.label)}" title="Download">${I.dl}</a>
           <button type="button" class="icon-btn ap-ver-del" data-del title="Delete this version">${I.x}</button>
         </div>`;
       }).join("");
     }
+
+    let bouncePoll = null;
+    const stopBouncePoll = () => { if (bouncePoll) { clearInterval(bouncePoll); bouncePoll = null; } };
+    const mergeVersion = (v) => {
+      const cur = byId(v.id);
+      if (cur) Object.assign(cur, v);
+      else versions.push(v);
+    };
+    /** Push BPM/key into Details inputs when bounce filled empty track fields. */
+    const syncDetailsBpmKey = (v) => {
+      if (!v || v.bounce_status !== "ready") return;
+      const bpmVal = v.track_bpm != null && v.track_bpm !== ""
+        ? v.track_bpm
+        : (v.est_bpm != null ? Math.round(Number(v.est_bpm)) : null);
+      const keyVal = (v.track_musical_key || v.est_key || "").trim();
+      if (bpmVal != null) track.bpm = bpmVal;
+      if (keyVal) track.musical_key = keyVal;
+      const scope = el.closest(".modal-back") || el.closest(".modal") || document;
+      const bpmIn = scope.querySelector("[name=bpm]");
+      const keyIn = scope.querySelector("[name=musical_key]");
+      if (bpmIn && !String(bpmIn.value || "").trim() && bpmVal != null) bpmIn.value = bpmVal;
+      if (keyIn && !String(keyIn.value || "").trim() && keyVal) keyIn.value = keyVal;
+    };
+    const pollBounce = () => {
+      const pending = versions.filter((v) => v.bounce_status === "pending");
+      if (!pending.length) { stopBouncePoll(); return; }
+      if (bouncePoll) return;
+      bouncePoll = setInterval(async () => {
+        try {
+          for (const p of versions.filter((v) => v.bounce_status === "pending")) {
+            const again = await api("GET", `/api/versions/${p.id}?lite=1`);
+            // lite responses omit waveform peaks — keep the ones we already have
+            const prev = byId(p.id);
+            const keepPeaks = prev?.peaks;
+            const keepAnalysed = prev?.analysed;
+            mergeVersion(again);
+            const curV = byId(p.id);
+            if (curV && keepPeaks && (!again.peaks || !again.peaks.length)) curV.peaks = keepPeaks;
+            if (curV && keepAnalysed && !again.analysed) curV.analysed = true;
+            syncDetailsBpmKey(again);
+          }
+          paintVersions();
+          paintStats();
+          onChange();
+          if (!versions.some((v) => v.bounce_status === "pending")) stopBouncePoll();
+        } catch (_) { /* keep polling — a locked DB or blip should not freeze the UI at 90% */ }
+      }, 1500);
+    };
+
     $("#apVersions").addEventListener("click", async (e) => {
       const row = e.target.closest(".ap-ver");
       if (!row) return;
@@ -511,6 +594,17 @@
       if (slot) {
         if (slot.dataset.slot === "A") setA(id);
         else if (id !== slotA) setB(slotB === id ? null : id);
+        return;
+      }
+      if (e.target.closest("[data-analyse]")) {
+        try {
+          const v = await api("POST", `/api/versions/${id}/analyse`, {});
+          mergeVersion(v);
+          paintVersions();
+          paintStats();
+          pollBounce();
+          toast("Analyse bounce started — full file, WAVs can take a bit longer than MP3s");
+        } catch (_) { /* api toasts */ }
         return;
       }
       if (e.target.closest("[data-del]")) {
@@ -637,12 +731,14 @@
 
     /* ---------- start ---------- */
     refreshAll();
+    if (versions.some((v) => v.bounce_status === "pending")) pollBounce();
     // older uploads (or files whose analysis never finished) get analysed once, in the background
     versions.filter((v) => !v.analysed).forEach((v) => runAnalysis(v, null));
 
     return {
       destroy() {
         destroyed = true;
+        stopBouncePoll();
         cancelAnimationFrame(raf);
         document.removeEventListener("keydown", onKey);
         window.removeEventListener("mousemove", onMove);

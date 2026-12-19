@@ -1,0 +1,6 @@
+# Optional: Analyse bounce (spectral balance, stereo width, BPM, key).
+# Base app stays Flask-only; install when using the Audio tab button.
+# Keeps browser LUFS/peak; this adds the rest via librosa.
+librosa>=0.10,<1
+soundfile>=0.12,<1
+numpy>=1.24,<3

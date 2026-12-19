@@ -9,7 +9,25 @@ from . import assistant as asst
 from . import manuals as man
 
 
-def chat(question: str, track_id: int | None = None) -> dict:
+_SYSTEM = (
+    "You are a home-studio producer assistant for Cubase and a large plug-in catalogue. "
+    "Use numbered manual excerpts only when they actually answer the question, and cite them as [n]. "
+    "Do not cite a Cubase or plug-in manual for mix diagnosis, loudness, stereo width, or spectral balance. "
+    "When Open track context includes Bounce analysis, interpret those numbers: "
+    "LUFS and sample peak are measured; stereo width, low/mid/high %, BPM and key are estimates from Analyse bounce. "
+    "Say whether the named audio version looks like a mixdown or a master from its label and the track stage. "
+    "A quiet mixdown with headroom is not a failed master. Rank what looks unusual and say what to check by ear. "
+    "Typical ranges (general advice, not a spec): streaming masters often sit near -14 LUFS; "
+    "premasters are often quieter; stereo width near 0% is unusually narrow; "
+    "a tiny high-band share can mean a dark or bass-heavy bounce. "
+    "You may also use the catalogue and track context. "
+    "If advice is not backed by a manual excerpt or the bounce numbers, say so clearly (e.g. “general advice”). "
+    "Do not invent plug-in features, serial numbers, measurements, or URLs that are not in the context. "
+    "You cannot hear the audio."
+)
+
+
+def _prepare(question: str, track_id: int | None) -> dict:
     q = (question or "").strip()
     if not q:
         raise ValueError("Ask a question.")
@@ -24,38 +42,139 @@ def chat(question: str, track_id: int | None = None) -> dict:
 
     track_ctx = _track_context(track_id) if track_id else None
     catalogue_ctx = _catalogue_context(q, track_id)
-    excerpts, citations = _manual_excerpts(settings, q)
+    skip_manuals = _bounce_question(q, track_ctx)
+    if skip_manuals:
+        manual_excerpts, citations = [], []
+    else:
+        manual_excerpts, citations = _manual_excerpts(settings, q)
 
-    system = (
-        "You are a home-studio producer assistant for Cubase and a large plug-in catalogue. "
-        "Prefer the numbered manual excerpts when they apply, and cite them as [n]. "
-        "Excerpts may come from plug-in manuals or studio docs (Cubase, mastering, mixing). "
-        "You may also use the catalogue and track context below. "
-        "If advice is not backed by a manual excerpt, say so clearly (e.g. “general advice”). "
-        "Do not invent plug-in features or serial numbers."
-    )
+    web_excerpts: list[str] = []
+    web_hits: list[dict] = []
+    if settings.get("web_search"):
+        from . import websearch
+
+        try:
+            web_hits = websearch.gather(q) or []
+        except Exception:
+            web_hits = []
+        start = len(citations)
+        for i, hit in enumerate(web_hits, start + 1):
+            text = hit.get("excerpt") or hit.get("snippet") or ""
+            web_excerpts.append(
+                f"[{i}] Web — {hit.get('title') or 'page'} ({hit.get('url') or ''}):\n{text}"
+            )
+            citations.append(
+                {
+                    "n": i,
+                    "plugin": "Web",
+                    "manual": hit.get("title") or "Web page",
+                    "page": "",
+                    "url": hit.get("url") or "",
+                    "excerpt": text[:220],
+                }
+            )
+
+    system = _SYSTEM
+    if settings.get("web_search"):
+        system += (
+            " Web results may be included; treat them as optional background, cite [n], "
+            "and prefer manuals and bounce numbers when they conflict."
+        )
+    else:
+        system += " You cannot browse the internet."
+
     parts = []
     if track_ctx:
         parts.append("Open track context:\n" + track_ctx)
     if catalogue_ctx:
         parts.append("Catalogue context:\n" + catalogue_ctx)
-    if excerpts:
-        parts.append("Manual excerpts:\n\n" + "\n\n".join(excerpts))
+    if manual_excerpts:
+        parts.append("Manual excerpts:\n\n" + "\n\n".join(manual_excerpts))
+    elif skip_manuals:
+        parts.append(
+            "Manual excerpts: (skipped — this question is about the bounce / mix numbers, "
+            "not a Cubase or plug-in how-to)."
+        )
     else:
         parts.append(
             "Manual excerpts: (none retrieved — answer from catalogue/track context and general "
             "production knowledge, and mark unsourced advice)."
         )
+    if web_excerpts:
+        parts.append("Web results:\n\n" + "\n\n".join(web_excerpts))
+    elif settings.get("web_search"):
+        parts.append("Web results: (none retrieved).")
     parts.append("Question: " + q)
-    answer = man._chat(settings, system, "\n\n".join(parts))
-    unsourced = not bool(re.search(r"\[\d+\]", answer or "")) if excerpts else True
+    sources = list(manual_excerpts) + web_excerpts
+    return {
+        "settings": settings,
+        "system": system,
+        "user": "\n\n".join(parts),
+        "citations": citations,
+        "excerpts": sources,
+        "track": track_ctx is not None,
+        "had_manuals": bool(manual_excerpts),
+        "had_web": bool(web_hits),
+    }
+
+
+def _unsourced(answer: str, excerpts: list) -> bool:
+    return not bool(re.search(r"\[\d+\]", answer or "")) if excerpts else True
+
+
+def chat(question: str, track_id: int | None = None) -> dict:
+    prep = _prepare(question, track_id)
+    answer = man._chat(prep["settings"], prep["system"], prep["user"])
     return {
         "answer": answer,
-        "citations": citations,
-        "unsourced": unsourced,
-        "track": track_ctx is not None,
-        "had_manuals": bool(excerpts),
+        "citations": prep["citations"],
+        "unsourced": _unsourced(answer, prep["excerpts"]),
+        "track": prep["track"],
+        "had_manuals": prep["had_manuals"],
+        "had_web": prep.get("had_web"),
     }
+
+
+def chat_stream(question: str, track_id: int | None = None):
+    """Yield SSE-ready dicts: meta, then deltas, then done."""
+    prep = _prepare(question, track_id)
+    yield {
+        "citations": prep["citations"],
+        "track": prep["track"],
+        "had_manuals": prep["had_manuals"],
+        "had_web": prep.get("had_web"),
+    }
+    chunks: list[str] = []
+    for delta in man._chat_stream(prep["settings"], prep["system"], prep["user"]):
+        if not delta:
+            continue
+        chunks.append(delta)
+        yield {"delta": delta}
+    answer = "".join(chunks).strip()
+    yield {
+        "done": True,
+        "answer": answer,
+        "citations": prep["citations"],
+        "unsourced": _unsourced(answer, prep["excerpts"]),
+        "track": prep["track"],
+        "had_manuals": prep["had_manuals"],
+        "had_web": prep.get("had_web"),
+    }
+
+
+def _bounce_question(question: str, track_ctx: str | None) -> bool:
+    """Mix/bounce diagnosis should not pull Cubase manual chunks."""
+    if not track_ctx or "Bounce analysis:" not in track_ctx:
+        return False
+    q = (question or "").lower()
+    if re.search(r"\b(cubase|manual|how (do|to)|plug-?in)\b", q):
+        return False
+    return bool(
+        re.search(
+            r"\b(analys|lufs|loud|peak|width|spectral|wrong|master|mix|bounce|headroom|stereo)\b",
+            q,
+        )
+    )
 
 
 def _track_context(track_id: int) -> str | None:
@@ -81,6 +200,47 @@ def _track_context(track_id: int) -> str | None:
         lines.append(f"Key: {t['musical_key']}")
     if t.get("cubase_path"):
         lines.append(f"Cubase: {t['cubase_path']}")
+
+    bounce = one(
+        "SELECT label, lufs, peak_db, stereo_width, spectral_json, est_bpm, est_key, "
+        "bounce_status, bounce_analysed_at "
+        "FROM track_audio WHERE track_id = ? AND bounce_status = 'ready' "
+        "ORDER BY id DESC LIMIT 1",
+        (track_id,),
+    )
+    if not bounce:
+        # Still useful: latest version loudness even without Analyse bounce
+        bounce = one(
+            "SELECT label, lufs, peak_db, stereo_width, spectral_json, est_bpm, est_key, "
+            "bounce_status, bounce_analysed_at "
+            "FROM track_audio WHERE track_id = ? ORDER BY id DESC LIMIT 1",
+            (track_id,),
+        )
+    if bounce:
+        bits = [f"Audio version: {bounce['label'] or 'untitled'}"]
+        if bounce.get("lufs") is not None:
+            bits.append(f"loudness {bounce['lufs']:.1f} LUFS")
+        if bounce.get("peak_db") is not None:
+            bits.append(f"sample peak {bounce['peak_db']:.1f} dBFS")
+        if bounce.get("bounce_status") == "ready":
+            if bounce.get("stereo_width") is not None:
+                bits.append(f"stereo width {float(bounce['stereo_width']) * 100:.0f}%")
+            sp_raw = (bounce.get("spectral_json") or "").strip()
+            if sp_raw:
+                try:
+                    sp = json.loads(sp_raw)
+                    bits.append(
+                        f"spectral balance low/mid/high "
+                        f"{sp.get('low', 0):.0f}/{sp.get('mid', 0):.0f}/{sp.get('high', 0):.0f}%"
+                    )
+                except json.JSONDecodeError:
+                    pass
+            if bounce.get("est_bpm"):
+                bits.append(f"estimated BPM from bounce {bounce['est_bpm']}")
+            if bounce.get("est_key"):
+                bits.append(f"estimated key from bounce {bounce['est_key']}")
+        lines.append("Bounce analysis: " + "; ".join(bits))
+
     used = rows(
         "SELECT pl.name, pl.vendor, u.note FROM plugin_usage u "
         "JOIN plugins pl ON pl.id = u.plugin_id WHERE u.track_id = ? ORDER BY pl.name",

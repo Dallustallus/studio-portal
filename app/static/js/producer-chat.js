@@ -35,10 +35,23 @@
     } catch (_) { /* quota / private mode */ }
   };
 
-  const citeHtml = (citations) => (citations || []).map((c) =>
-    `<li><b>[${c.n}]</b> ${esc(c.plugin ? c.plugin + " — " : "")}${esc(c.manual)} p.${c.page}
-     — <span class="muted">${esc(c.excerpt)}</span></li>`
-  ).join("");
+  const safeHttp = (url) => {
+    try {
+      const u = new URL(url);
+      return (u.protocol === "http:" || u.protocol === "https:") ? u.href : "";
+    } catch (_) {
+      return "";
+    }
+  };
+
+  const citeHtml = (citations) => (citations || []).map((c) => {
+    const title = `${esc(c.plugin ? c.plugin + " — " : "")}${esc(c.manual)}`;
+    const href = safeHttp(c.url);
+    const src = href
+      ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${title}</a>`
+      : `${title}${c.page ? ` p.${esc(String(c.page))}` : ""}`;
+    return `<li><b>[${c.n}]</b> ${src} — <span class="muted">${esc(c.excerpt)}</span></li>`;
+  }).join("");
 
   const wireCopy = (el, text) => {
     el.querySelector(".chat-copy")?.addEventListener("click", async () => {
@@ -96,9 +109,15 @@
     const prev = preferTrack || trackSel.value;
     try {
       const r = await api("GET", "/api/assistant");
-      $("#chatHint").textContent = r.enabled
-        ? "Uses your catalogue, optional track context, and indexed manuals. Cite [n] when manuals apply."
-        : "Assistant is off — enable it in Settings → Assistant, then ask here.";
+      if (!r.enabled) {
+        $("#chatHint").textContent = "Assistant is off — enable it in Settings → Assistant, then ask here.";
+      } else if (r.web_search) {
+        $("#chatHint").textContent =
+          "Uses your catalogue, optional track context, indexed manuals, and public web search. Cite [n] when sources apply.";
+      } else {
+        $("#chatHint").textContent =
+          "Uses your catalogue, optional track context, and indexed manuals. Cite [n] when manuals apply.";
+      }
     } catch (_) { /* ignore */ }
     let tracks = [];
     try {
@@ -141,16 +160,58 @@
       { thinking: true },
     );
     try {
-      const body = { question: q };
+      const body = { question: q, stream: true };
       const tid = trackSel.value;
       if (tid) body.track_id = +tid;
-      const r = await api("POST", "/api/assistant/chat", body);
-      const msg = {
-        role: "assistant",
-        text: r.answer || "",
-        citations: r.citations || [],
-        unsourced: !!r.unsourced,
-      };
+      const res = await fetch("/api/assistant/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        let err = `Request failed (${res.status})`;
+        try { const j = await res.json(); if (j.error) err = j.error; } catch (_) { /* */ }
+        toast(err, true);
+        throw new Error(err);
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      let text = "";
+      let citations = [];
+      let unsourced = true;
+      thinking.classList.remove("thinking");
+      thinking.innerHTML = `<div class="chat-bubble-body"><p class="chat-stream"></p></div>`;
+      const live = thinking.querySelector(".chat-stream");
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+        for (const block of parts) {
+          const line = block.split("\n").find((l) => l.startsWith("data:"));
+          if (!line) continue;
+          let ev;
+          try { ev = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
+          if (ev.error) {
+            toast(ev.error, true);
+            throw new Error(ev.error);
+          }
+          if (ev.citations) citations = ev.citations;
+          if (ev.delta) {
+            text += ev.delta;
+            live.textContent = text;
+            log.scrollTop = log.scrollHeight;
+          }
+          if (ev.done) {
+            text = ev.answer || text;
+            citations = ev.citations || citations;
+            unsourced = !!ev.unsourced;
+          }
+        }
+      }
+      const msg = { role: "assistant", text, citations, unsourced };
       messages.push(msg);
       saveStore();
       paintAssistant(thinking, msg);

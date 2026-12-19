@@ -84,6 +84,8 @@ class WebFetchTests(unittest.TestCase):
                     "http://[::1]/", "file:///etc/passwd", "ftp://example.com/x", "http:///nohost"):
             with self.assertRaises(webfetch.FetchError, msg=url):
                 webfetch.page_info(url)
+            with self.assertRaises(webfetch.FetchError, msg=url):
+                webfetch.page_text(url)
 
     def test_parses_open_graph(self):
         from app.services import webfetch

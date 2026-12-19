@@ -1,4 +1,4 @@
-"""Producer assistant: settings + OpenAI-compatible connection test (no RAG yet)."""
+"""Producer assistant: settings + OpenAI-compatible connection test."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,7 @@ DEFAULTS = {
     # nomic-embed-text is a common local default (Ollama / LM Studio); change if your host uses another id.
     "embedding_model": "nomic-embed-text",
     "api_key": "",
+    "web_search": False,
 }
 
 _MAX_URL = 300
@@ -31,6 +32,7 @@ def sanitise(raw: dict | None, previous: dict | None = None) -> dict:
         "base_url": str(d.get("base_url", prev.get("base_url") or DEFAULTS["base_url"])).strip()[:_MAX_URL],
         "model": str(d.get("model", prev.get("model") or "")).strip()[:_MAX_MODEL],
         "api_key": str(prev.get("api_key") or ""),
+        "web_search": bool(d["web_search"]) if "web_search" in d else bool(prev.get("web_search")),
     }
     emb = str(
         d.get("embedding_model", prev.get("embedding_model") or DEFAULTS["embedding_model"])
@@ -58,6 +60,7 @@ def public_view(settings: dict) -> dict:
         "embedding_model": s.get("embedding_model") or DEFAULTS["embedding_model"],
         "has_key": bool(key),
         "api_key": "••••••••" if key else "",
+        "web_search": bool(s.get("web_search")),
     }
 
 

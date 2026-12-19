@@ -109,6 +109,43 @@ def _clean(text: str, limit: int) -> str:
     return re.sub(r"\s+", " ", text or "").strip()[:limit]
 
 
+class _VisibleText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip = 0
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript", "svg"):
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "svg") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip and data and data.strip():
+            self.parts.append(data)
+
+
+def page_text(url: str, limit: int = 1800, allow_private: bool = False) -> dict:
+    """Visible text excerpt from a public web page."""
+    final, ctype, body = fetch(url, 1_500_000, allow_private, accept="text/html,application/xhtml+xml")
+    if "html" not in ctype and ctype:
+        raise FetchError("That address isn't a web page.")
+    html = body.decode("utf-8", errors="replace")
+    meta = _Meta()
+    meta.feed(html)
+    vis = _VisibleText()
+    vis.feed(html)
+    text = _clean(" ".join(vis.parts), limit)
+    return {
+        "url": final,
+        "title": _clean(meta.meta.get("og:title") or meta.title, 160),
+        "text": text,
+    }
+
+
 def page_info(url: str, allow_private: bool = False) -> dict:
     """Title / description / preview image of a web page."""
     final, ctype, body = fetch(url, 1_500_000, allow_private, accept="text/html,application/xhtml+xml")

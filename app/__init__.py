@@ -36,6 +36,7 @@ def create_app(test_config=None) -> Flask:
         UPLOAD_DIR=str(instance / "uploads"),
         MAX_CONTENT_LENGTH=300 * 1024 * 1024,
         NO_SCHEDULER=os.environ.get("STUDIO_NO_SCHEDULER") == "1",
+        BOUND_HOST=launcher.resolve_bind()[0],
     )
     if test_config:
         app.config.update(test_config)
