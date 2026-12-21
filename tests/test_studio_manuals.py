@@ -50,7 +50,7 @@ class StudioManualsApi(AppCase):
             },
         )
 
-        def fake_request(method, url, api_key="", body=None, timeout=8.0):
+        def fake_request(method, url, api_key="", body=None, timeout=8.0, api="openai"):
             if url.endswith("/embeddings"):
                 return {"data": [{"embedding": [1.0, 0.0, 0.0], "index": 0}]}
             if url.endswith("/chat/completions"):
@@ -61,7 +61,10 @@ class StudioManualsApi(AppCase):
             raise AssertionError(url)
 
         with mock.patch("app.services.assistant._request_json", fake_request):
-            r = self.c.post("/api/assistant/chat", json={"question": "How much true peak headroom?"})
+            r = self.c.post(
+                "/api/assistant/chat",
+                json={"question": "What does the mastering manual say about true peak headroom?"},
+            )
         self.assertEqual(r.status_code, 200, r.data)
         body = r.get_json()
         self.assertTrue(body["citations"])

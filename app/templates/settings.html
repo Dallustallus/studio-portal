@@ -73,7 +73,7 @@
   <section class="tab-panel" id="tab-stages" hidden>
     <div class="card">
       <h2>Project stages</h2>
-      <p class="desc">These are the columns on your project board (Idea → Recording → Mix → …). Drag to reorder; the <b>last</b> stage counts as “complete” for project progress. Deleting a stage moves its tracks into the first remaining stage.</p>
+      <p class="desc">Columns on your project board (Idea → Recording → Mix → …). Drag to reorder; the <b>last</b> stage counts as “complete” for project progress.</p>
       <div id="stageList">
         {% for s in stages %}
         <div class="stage-row" data-id="{{ s.id }}">
@@ -96,7 +96,7 @@
   <section class="tab-panel" id="tab-templates" hidden>
     <div class="card">
       <h2>Checklist templates</h2>
-      <p class="desc">Reusable to-do lists for tracks (mix, master, artwork, release…). In a track's <b>Checklist</b> tab, choose a template to add its items. Write one item per line.</p>
+      <p class="desc">Reusable to-do lists for tracks (mix, master, artwork, release…). In a track's <b>Checklist</b> tab, choose a template to add its items.</p>
       <div id="tplList"><div class="empty">Loading…</div></div>
       <div style="margin-top:1rem"><button class="btn primary" id="tplAdd">{{ icon('plus', 16) }} New template</button></div>
     </div>
@@ -106,7 +106,7 @@
   <section class="tab-panel stack" id="tab-plugins" hidden>
     <div class="card">
       <h2>Import from Cubase</h2>
-      <p class="desc">Upload the Cubase <b>Plug-in report.txt</b> and you'll see exactly what would change before anything is saved. New plug-ins are added; existing ones only have their version/path refreshed, so your notes, tags, ratings and images are never overwritten; ones that vanish are flagged “Missing”, never deleted. You currently have <b>{{ plugin_total }}</b> plug-ins in the catalogue.</p>
+      <p class="desc">Upload the Cubase <b>Plug-in report.txt</b> and you'll see exactly what would change before anything is saved. New plug-ins are added; existing ones only have their version/path refreshed. Missing plug-ins are flagged “Missing”, never deleted. You currently have <b>{{ plugin_total }}</b> plug-ins in the catalogue.</p>
       <div class="file-picker">
         <input type="file" id="reportFile" accept=".txt,text/plain" hidden>
         <button class="btn" type="button" id="pickReport">{{ icon('folder', 16) }} Choose file</button>
@@ -128,38 +128,35 @@
   <section class="tab-panel stack" id="tab-assistant" hidden>
     <div class="card">
       <h2>Producer assistant</h2>
-      <p class="desc">Optional local LLM (OpenAI-compatible API — Unsloth, LM Studio, Ollama, etc.). Off until you enable it here. Chat and embedding models share the base URL for now; embeddings are used when plug-in manuals land. The API key is encrypted in the database with Windows DPAPI for your user — a backup restored on another PC or Windows account will need the key entered again.</p>
+      <p class="desc">Optional chat servers - a local OpenAI-compatible server (Unsloth, LM Studio, Ollama) and/or a cloud API (OpenAI, Anthropic, OpenRouter, Groq). Manuals stay indexed on the embedding server below. Can switch chat models without re-indexing. API keys are encrypted with Windows DPAPI for your user - a backup restored on another PC or Windows account will need the keys entered again.</p>
       <label class="check-row" style="margin-bottom:.65rem"><input type="checkbox" id="asEnabled"> <span>Enable assistant</span></label>
       <label class="check-row" style="margin-bottom:1rem"><input type="checkbox" id="asWebSearch"> <span>Allow Producer chat to search the public web</span></label>
-      <p class="muted" style="margin-top:-.7rem;margin-bottom:1rem;font-size:.8rem">Off by default. When on, chat fetches public pages only (same safety rules as vendor-page fetch) and cites them as [n]. Ask this plug-in stays manuals-only.</p>
-      <label class="field"><span class="lbl">Base URL</span>
-        <input class="input" id="asBaseUrl" spellcheck="false" placeholder="http://127.0.0.1:8888/v1">
-        <span class="muted" style="font-size:.8rem">LAN is fine, e.g. <code>http://192.168.0.10:8888/v1</code>. Include the port and <code>/v1</code>. Unsloth usually needs an API key.</span></label>
-      <label class="field"><span class="lbl">Chat model</span>
-        <select class="input" id="asModel"></select>
-        <span class="muted" style="font-size:.8rem">Filled after a successful connection test. Choose from the list the server returns.</span></label>
+      <p class="muted" style="margin-top:-.7rem;margin-bottom:1rem;font-size:.8rem">Off by default. When on, chat fetches public pages only (same safety rules as vendor-page fetch), keeps pages that match the question, and cites them as [n] when the answer uses them. Ask this plug-in stays manuals-only.</p>
+      <label class="field"><span class="lbl">Embeddings server</span>
+        <select class="input" id="asEmbedProvider"></select>
+        <span class="muted" style="font-size:.8rem">Keep this on the machine that indexed your manuals. Changing it means re-indexing.</span></label>
       <label class="field"><span class="lbl">Embedding model</span>
         <select class="input" id="asEmbedModel"></select>
-        <span class="muted" style="font-size:.8rem">Default preference is <code>nomic-embed-text</code> when the server lists it.</span></label>
-      <label class="field"><span class="lbl">API key <span class="muted">(optional)</span></span>
-        <input class="input" id="asApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Leave blank if the server doesn’t need one"></label>
-      <p class="muted" id="asKeyHint" style="margin-top:-.4rem;font-size:.8rem" hidden>A key is saved. Leave the field as-is to keep it, or clear it to remove.</p>
+        <span class="muted" style="font-size:.8rem">Filled after testing the embeddings server. Default preference is <code>nomic-embed-text</code> when listed.</span></label>
+      <div id="asProviders" class="as-providers"></div>
+      <div class="btn-row" style="margin:.4rem 0 1rem">
+        <select class="input" id="asPreset" style="width:auto;min-width:12rem"></select>
+        <button class="btn" type="button" id="asAddProvider">Add chat server</button>
+      </div>
       <div class="btn-row" style="margin-top:.75rem">
         <button class="btn primary" type="button" id="asSave">Save</button>
-        <button class="btn" type="button" id="asTest">Save &amp; test connection</button>
         <span class="muted" id="asTestResult" style="font-size:.85rem"></span>
       </div>
     </div>
     <div class="card">
       <h2>Studio manuals</h2>
-      <p class="desc">Cubase, mastering and other studio PDFs for <b>Producer chat</b>. Use a watched folder (scans subfolders) or attach a single PDF. Category comes from the subfolder name (<code>Cubase</code>, <code>Mastering</code>, <code>Mixing</code>, …) — PDF filenames don’t need a special scheme; you can retag below. Plug-in manuals still attach on each plug-in’s drawer.</p>
+      <p class="desc">Cubase, mastering and other studio PDFs for <b>Producer chat</b>. Use a watched folder (scans subfolders) or attach a single PDF. Category comes from the subfolder name (<code>Cubase</code>, <code>Mastering</code>, <code>Mixing</code>, …) - Plug-in manuals still attach on each plug-in’s drawer.</p>
       <label class="field"><span class="lbl">Docs folder</span>
         <div class="file-picker" style="margin:0">
           <input class="input" id="studioDocsFolder" spellcheck="false" placeholder="e.g. D:\Studio\Docs" style="flex:1">
           <button class="btn" type="button" id="studioDocsBrowse" hidden>{{ icon('folder', 16) }} Browse</button>
         </div>
-        <span class="muted" style="font-size:.8rem">Example layout: <code>Docs\Cubase\</code>, <code>Docs\Mastering\</code>, <code>Docs\Mixing\</code> — all nested PDFs are included.</span></label>
-      <label class="check-row" style="margin-bottom:.75rem"><input type="checkbox" id="studioDocsWatch" checked> <span>Re-scan automatically (about every 5 minutes while the app is running)</span></label>
+      <label class="check-row" style="margin-bottom:.75rem"><input type="checkbox" id="studioDocsWatch" checked> <span>Re-scan automatically (every 5 minutes)</span></label>
       <div class="btn-row" style="margin-bottom:1rem">
         <button class="btn primary" type="button" id="studioDocsSave">Save folder</button>
         <button class="btn" type="button" id="studioDocsScan">Scan now</button>
@@ -184,7 +181,7 @@
   <section class="tab-panel stack" id="tab-network" hidden>
     <div class="card" id="bindCard">
       <h2>Network</h2>
-      <p class="desc">Who can open the portal. Default is <b>this PC only</b>. LAN access lets a phone or another computer on the same network use the app. There is still <b>no login</b> — only enable this on a network you trust. Restart after saving. Do not forward the port to the internet.</p>
+      <p class="desc">Who can open the portal. Default is <b>this PC only</b>. LAN access lets another device on the same network use the app. Enable this on a network you trust. Restart after saving. Do not forward the port to the internet.</p>
       <label class="field"><span class="lbl">In use now</span>
         <input class="input" id="bindCurrent" readonly spellcheck="false"></label>
       <label class="field"><span class="lbl">Use next time</span>
@@ -208,7 +205,7 @@
   <section class="tab-panel stack" id="tab-backup" hidden>
     <div class="card" id="dataFolderCard">
       <h2>Data folder</h2>
-      <p class="desc">Database, uploads and backups live here. Changing the folder is remembered for the <b>next</b> launch — restart the app (or Quit from the tray) to switch. It does not move your existing files; copy or restore a backup if you need the same data in the new place.</p>
+      <p class="desc">Database, uploads and backups live here. Changing the folder is remembered for the <b>next</b> launch — restart the app (or Quit from the tray) to switch. Copy or restore a backup if you need the same data in the new place.</p>
       <label class="field"><span class="lbl">In use now</span>
         <div class="file-picker" style="margin:0">
           <input class="input" id="dfCurrent" readonly spellcheck="false" style="flex:1">

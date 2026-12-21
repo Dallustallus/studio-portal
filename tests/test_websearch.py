@@ -53,3 +53,51 @@ class Gather(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["excerpt"], "from search")
         self.assertEqual(out[0]["url"], "https://example.com/a")
+
+    def test_challenge_page_keeps_search_title_and_snippet(self):
+        hits = [{
+            "title": "Stereo Width: How Wide Is Too Wide?",
+            "url": "https://example.com/width",
+            "snippet": "A wide mix can collapse in mono.",
+        }]
+        page = {
+            "title": "Client Challenge",
+            "url": "https://example.com/width",
+            "text": "Client Challenge A required part of this site couldn’t load.",
+        }
+        with mock.patch("app.services.websearch.search", return_value=hits):
+            with mock.patch("app.services.webfetch.page_text", return_value=page):
+                out = websearch.gather("is the mix too wide")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["title"], "Stereo Width: How Wide Is Too Wide?")
+        self.assertIn("wide mix", out[0]["excerpt"])
+        self.assertNotIn("Client Challenge", out[0]["title"])
+
+
+class Relevance(unittest.TestCase):
+    def test_mix_width_query_is_biased(self):
+        q = websearch.bias_query("is the mix too wide")
+        self.assertIn("is the mix too wide", q)
+        self.assertIn("music production", q)
+        self.assertEqual(websearch.bias_query("How do I export in Cubase?"), "How do I export in Cubase?")
+
+    def test_drops_grammar_and_shoe_hits(self):
+        q = "is the mix too wide"
+        grammar = {
+            "title": 'is too wide | Meaning, Grammar Guide & Usage Examples - Ludwig',
+            "url": "https://ludwig.guru/s/is+too+wide",
+            "snippet": 'Learn the meaning and correct usage of " is too wide ".',
+        }
+        shoes = {
+            "title": "How to Tell If You Need Wide Shoes: Most Common Signs",
+            "url": "https://www.wikihow.com/Tell-If-You-Need-Wide-Shoes",
+            "snippet": "How to Tell If You Need Wide Shoes.",
+        }
+        good = {
+            "title": "Stereo Width: How Wide Is Too Wide?",
+            "url": "https://www.masteringthemix.com/blogs/learn/stereo-width-how-wide-is-too-wide",
+            "snippet": "Engineers are always aiming for a wide mix with lots of depth.",
+        }
+        self.assertFalse(websearch.usable_hit(q, grammar))
+        self.assertFalse(websearch.usable_hit(q, shoes))
+        self.assertTrue(websearch.usable_hit(q, good))

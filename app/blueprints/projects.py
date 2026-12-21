@@ -128,6 +128,10 @@ def _clean_isrc(v) -> str:
     return re.sub(r"[\s-]", "", str(v or "")).upper()[:15]
 
 
+def _clean_genre(v) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip()[:40]
+
+
 def _cubase_info(r: dict) -> None:
     """If the .cpr path is visible to this server, read its modified date from disk."""
     r["cubase_auto"] = False
@@ -205,6 +209,29 @@ def _version(r: dict, with_peaks: bool = True) -> dict:
             spectral = json.loads(raw_sp)
         except json.JSONDecodeError:
             spectral = {}
+    bands = {}
+    raw_bands = (r.get("bands_json") or "").strip()
+    if raw_bands:
+        try:
+            bands = json.loads(raw_bands)
+        except json.JSONDecodeError:
+            bands = {}
+    curve = {}
+    raw_curve = (r.get("curve_json") or "").strip()
+    if raw_curve:
+        try:
+            curve = json.loads(raw_curve)
+        except json.JSONDecodeError:
+            curve = {}
+    sections = []
+    raw_sections = (r.get("sections_json") or "").strip()
+    if raw_sections:
+        try:
+            parsed = json.loads(raw_sections)
+            if isinstance(parsed, list):
+                sections = parsed
+        except json.JSONDecodeError:
+            sections = []
     out = {
         "id": r["id"],
         "track_id": r["track_id"],
@@ -220,7 +247,13 @@ def _version(r: dict, with_peaks: bool = True) -> dict:
         # Use stored peaks even for lite polls — empty `peaks` in the payload must not mean "not analysed".
         "analysed": bool(stored_peaks) and r["duration"] is not None and (r.get("analysis_ver") or 0) >= ANALYSIS_VERSION,
         "stereo_width": r.get("stereo_width"),
+        "stereo_corr": r.get("stereo_corr"),
         "spectral": spectral if isinstance(spectral, dict) else {},
+        "bands": bands if isinstance(bands, dict) else {},
+        "curve": curve if isinstance(curve, dict) else {},
+        "sections": sections,
+        "clip_count": r.get("clip_count"),
+        "clip_pct": r.get("clip_pct"),
         "est_bpm": r.get("est_bpm"),
         "est_key": r.get("est_key") or "",
         "bounce_status": r.get("bounce_status") or "",
@@ -496,6 +529,7 @@ def _track_fields(d, cur=None):
         "artist": (d.get("artist", cur.get("artist", "")) or "").strip()[:100],
         "bpm": _int_or_none(d["bpm"]) if "bpm" in d else cur.get("bpm"),
         "musical_key": (d.get("musical_key", cur.get("musical_key", "")) or "").strip()[:12],
+        "genre": _clean_genre(d.get("genre", cur.get("genre", ""))),
         "due_date": _date_or_empty(d.get("due_date", cur.get("due_date", ""))),
         "notes": d.get("notes", cur.get("notes", "")) or "",
         "checklist": json.dumps(checklist),
@@ -508,12 +542,12 @@ def _track_fields(d, cur=None):
 
 @bp.get("/api/tracks/recent")
 def tracks_recent():
-    """Short list for producer-chat track context (updated first, then newest)."""
+    """Track list for producer-chat context (updated first, then newest). All non-archived tracks."""
     out = rows(
-        "SELECT t.id, t.title, p.name AS project FROM tracks t "
+        "SELECT t.id, t.title, t.artist, p.name AS project FROM tracks t "
         "LEFT JOIN projects p ON p.id = t.project_id "
         "WHERE (p.archived IS NULL OR p.archived = 0) "
-        "ORDER BY t.updated_at DESC, t.id DESC LIMIT 40"
+        "ORDER BY t.updated_at DESC, t.id DESC"
     )
     return jsonify(out)
 
@@ -540,9 +574,9 @@ def tracks_create():
         "SELECT COALESCE(MAX(position) + 1, 0) FROM tracks WHERE stage_id = ?", (stage_id,)
     ).fetchone()[0]
     cur = db.execute(
-        "INSERT INTO tracks (project_id, stage_id, position, title, artist, bpm, musical_key, "
+        "INSERT INTO tracks (project_id, stage_id, position, title, artist, bpm, musical_key, genre, "
         "due_date, notes, checklist, credits, isrc, cubase_path, cubase_modified) "
-        "VALUES (:project_id, :stage_id, :position, :title, :artist, :bpm, :musical_key, "
+        "VALUES (:project_id, :stage_id, :position, :title, :artist, :bpm, :musical_key, :genre, "
         ":due_date, :notes, :checklist, :credits, :isrc, :cubase_path, :cubase_modified)",
         {**f, "stage_id": stage_id, "position": pos},
     )
@@ -571,7 +605,7 @@ def tracks_update(tid):
         ).fetchone()[0]
     db.execute(
         "UPDATE tracks SET project_id=:project_id, stage_id=:stage_id, position=:position, title=:title, "
-        "artist=:artist, bpm=:bpm, musical_key=:musical_key, due_date=:due_date, notes=:notes, "
+        "artist=:artist, bpm=:bpm, musical_key=:musical_key, genre=:genre, due_date=:due_date, notes=:notes, "
         "checklist=:checklist, credits=:credits, isrc=:isrc, cubase_path=:cubase_path, "
         "cubase_modified=:cubase_modified, updated_at=datetime('now') WHERE id=:id",
         {**f, "stage_id": stage_id, "position": pos, "id": tid},
@@ -690,7 +724,7 @@ def versions_delete(vid):
 
 @bp.post("/api/versions/<int:vid>/analyse")
 def versions_analyse(vid):
-    """On-demand Analyse bounce (spectral / width / BPM / key). Optional librosa deps."""
+    """On-demand Analyse bounce (spectrum / width / corr / clips / BPM / key). Optional librosa deps."""
     from ..services import bounce_analyse as ba
 
     cur = one("SELECT id FROM track_audio WHERE id = ?", (vid,))
@@ -703,6 +737,27 @@ def versions_analyse(vid):
     except ValueError as e:
         return jsonify(error=str(e)), 400
     return jsonify(_version(row))
+
+
+@bp.get("/api/versions/compare")
+def versions_compare():
+    """Measured B minus A comparison of two analysed versions on the same track."""
+    from ..services import bounce_compare as bc
+
+    try:
+        a_id = int(request.args.get("a") or 0)
+        b_id = int(request.args.get("b") or 0)
+    except (TypeError, ValueError):
+        a_id = b_id = 0
+    if not a_id or not b_id or a_id == b_id:
+        return jsonify(error="Choose two different versions."), 400
+    a = one("SELECT * FROM track_audio WHERE id = ?", (a_id,))
+    b = one("SELECT * FROM track_audio WHERE id = ?", (b_id,))
+    if not a or not b:
+        abort(404)
+    if a["track_id"] != b["track_id"]:
+        return jsonify(error="Compare versions from the same track."), 400
+    return jsonify(bc.compare_rows(a, b))
 
 
 @bp.get("/api/versions/<int:vid>")

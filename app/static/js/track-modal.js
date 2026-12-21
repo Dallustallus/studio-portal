@@ -9,6 +9,7 @@
   const PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
   const STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>';
   const KEYS = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"].flatMap((k) => [k, k + "m"]);
+  const GENRES = ["Pop", "Rock", "Indie", "Alternative", "Hip-hop", "R&B", "Soul", "Funk", "Electronic", "House", "Techno", "Drum and bass", "Dubstep", "Ambient", "Jazz", "Blues", "Folk", "Country", "Metal", "Punk", "Classical", "Soundtrack"];
   const ROLES = ["Artist", "Featured artist", "Writer", "Composer", "Lyricist", "Producer", "Co-producer", "Mixer", "Mastering", "Recording engineer", "Vocals", "Backing vocals", "Guitar", "Bass", "Keys", "Drums", "Programming", "Strings", "Brass"];
 
   const TABS = [
@@ -42,7 +43,7 @@
     if (isNew) {
       t = {
         id: null, title: "", artist: "", project_id: ctx.projectId, stage_id: stageId || ctx.stages[0].id,
-        bpm: "", musical_key: "", due_date: "", notes: "", checklist: [], credits: [], isrc: "",
+        bpm: "", musical_key: "", genre: "", due_date: "", notes: "", checklist: [], credits: [], isrc: "",
         cubase_path: "", cubase_modified: "", cubase_auto: false,
         versions: [], comments: [], time_entries: [], time_seconds: 0,
       };
@@ -85,6 +86,18 @@
               <label class="field"><span class="lbl">BPM</span><input class="input" type="number" min="20" max="400" name="bpm" value="${t.bpm ?? ""}"></label>
               <label class="field"><span class="lbl">Key</span><input class="input" name="musical_key" list="keys" value="${esc(t.musical_key)}"><datalist id="keys">${KEYS.map((k) => `<option>${k}</option>`).join("")}</datalist></label>
               <label class="field"><span class="lbl">Due</span><input class="input" type="date" name="due_date" value="${esc(t.due_date)}"></label>
+            </div>
+            <div class="row genre-row">
+              <label class="field"><span class="lbl">Genre</span>
+                <select class="input" name="genre">
+                  <option value="">—</option>
+                  ${GENRES.map((g) => `<option value="${esc(g)}"${t.genre === g ? " selected" : ""}>${esc(g)}</option>`).join("")}
+                  <option value="Other"${t.genre && !GENRES.includes(t.genre) ? " selected" : ""}>Other</option>
+                </select></label>
+              <label class="field genre-custom"${t.genre && !GENRES.includes(t.genre) ? "" : " hidden"}>
+                <span class="lbl">Other genre</span>
+                <input class="input" name="genre_custom" maxlength="40" value="${esc(t.genre && !GENRES.includes(t.genre) ? t.genre : "")}" placeholder="e.g. Synthwave">
+              </label>
             </div>
 
             <div class="tm-label">Cubase project</div>
@@ -206,7 +219,9 @@
       if (!v("title").trim()) { showTab("details"); toast("Give the track a title", true); el.querySelector("[name=title]").focus(); return null; }
       return {
         title: v("title"), artist: v("artist"), project_id: v("project_id") || null, stage_id: +v("stage_id"),
-        bpm: v("bpm") || null, musical_key: v("musical_key"), due_date: v("due_date"), notes: v("notes"),
+        bpm: v("bpm") || null, musical_key: v("musical_key"),
+        genre: v("genre") === "Other" ? (v("genre_custom") || "Other") : v("genre"),
+        due_date: v("due_date"), notes: v("notes"),
         checklist, credits, isrc: v("isrc"), cubase_path: v("cubase_path"), cubase_modified: v("cubase_modified"),
       };
     }
@@ -224,6 +239,10 @@
       if (id === "audio" && panel) panel.show();
     }
     box.querySelectorAll(".tm-tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+    const genreSel = field("genre");
+    const genreCustom = box.querySelector(".genre-custom");
+    const syncGenreCustom = () => { if (genreCustom) genreCustom.hidden = genreSel.value !== "Other"; };
+    if (genreSel) genreSel.addEventListener("change", syncGenreCustom);
     box.querySelectorAll("[data-create-now]").forEach((b) => b.addEventListener("click", async () => {
       const body = collect(box);
       if (!body) return;

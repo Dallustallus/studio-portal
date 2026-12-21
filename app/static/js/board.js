@@ -53,6 +53,7 @@
     const meta = [];
     if (t.bpm) meta.push(`<span>${t.bpm} BPM</span>`);
     if (t.musical_key) meta.push(`<span>${esc(t.musical_key)}</span>`);
+    if (t.genre) meta.push(`<span>${esc(t.genre)}</span>`);
     if (t.latest_lufs != null) meta.push(`<span title="Latest bounce loudness">${Number(t.latest_lufs).toFixed(1)} LUFS</span>`);
     if (t.bounce_width != null) {
       const sp = t.bounce_spectral || {};
@@ -76,7 +77,7 @@
       t.audio_count ? `<span class="tc-ico tc-audio" title="${t.audio_count} audio version${t.audio_count === 1 ? "" : "s"}">${ICON.audio}${t.audio_count > 1 ? t.audio_count : ""}</span>` : "",
     ].join("");
     return `
-      <article class="tcard" data-id="${t.id}" data-q="${esc((t.title + " " + t.artist + " " + (t.project_name || "") + " " + t.musical_key).toLowerCase())}">
+      <article class="tcard" data-id="${t.id}" data-q="${esc((t.title + " " + t.artist + " " + (t.project_name || "") + " " + t.musical_key + " " + (t.genre || "")).toLowerCase())}">
         <div class="tc-top">${t.project_name ? `<i style="background:${esc(t.project_colour)}"></i><span class="ellipsis">${esc(t.project_name)}</span>` : "<span class=\"grow\"></span>"}${icons}</div>
         <div class="tc-title">${esc(t.title)}</div>
         ${t.artist ? `<div class="tc-artist">${esc(t.artist)}</div>` : ""}
@@ -125,7 +126,7 @@
   /* ---------------- calendar view ---------------- */
   const matchesSearch = (t) => {
     const q = searchEl.value.trim().toLowerCase();
-    return !q || (t.title + " " + t.artist + " " + (t.project_name || "") + " " + t.musical_key).toLowerCase().includes(q);
+    return !q || (t.title + " " + t.artist + " " + (t.project_name || "") + " " + t.musical_key + " " + (t.genre || "")).toLowerCase().includes(q);
   };
 
   function chipHtml(t, isFinal) {

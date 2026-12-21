@@ -88,6 +88,7 @@ _MIGRATIONS = [
     ("tracks", "credits", "TEXT NOT NULL DEFAULT '[]'"),
     ("tracks", "cubase_path", "TEXT NOT NULL DEFAULT ''"),
     ("tracks", "cubase_modified", "TEXT NOT NULL DEFAULT ''"),
+    ("tracks", "genre", "TEXT NOT NULL DEFAULT ''"),
     ("plugins", "fail_note", "TEXT NOT NULL DEFAULT ''"),
     ("plugins", "failed_at", "TEXT NOT NULL DEFAULT ''"),
     ("plugins", "keep_status", "TEXT NOT NULL DEFAULT ''"),
@@ -118,6 +119,12 @@ _MIGRATIONS = [
     ("track_audio", "bounce_analysed_at", "TEXT NOT NULL DEFAULT ''"),
     ("track_audio", "bounce_progress", "TEXT NOT NULL DEFAULT ''"),
     ("track_audio", "bounce_pct", "INTEGER NOT NULL DEFAULT 0"),
+    ("track_audio", "bands_json", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "stereo_corr", "REAL"),
+    ("track_audio", "clip_count", "INTEGER"),
+    ("track_audio", "clip_pct", "REAL"),
+    ("track_audio", "curve_json", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "sections_json", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 

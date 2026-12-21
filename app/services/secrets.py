@@ -122,9 +122,21 @@ def migrate_db(db: sqlite3.Connection) -> int:
             data: dict[str, Any] = json.loads(row[0])
         except (TypeError, json.JSONDecodeError):
             data = {}
+        changed = False
         key = data.get("api_key") or ""
         if key and not is_protected(key):
             data["api_key"] = protect(key)
+            changed = True
+        providers = data.get("providers")
+        if isinstance(providers, list):
+            for item in providers:
+                if not isinstance(item, dict):
+                    continue
+                pk = item.get("api_key") or ""
+                if pk and not is_protected(pk):
+                    item["api_key"] = protect(pk)
+                    changed = True
+        if changed:
             db.execute(
                 "UPDATE app_settings SET value = ? WHERE key = ?",
                 (json.dumps(data), "assistant"),

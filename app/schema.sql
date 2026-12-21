@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     artist       TEXT NOT NULL DEFAULT '',
     bpm          INTEGER,
     musical_key  TEXT NOT NULL DEFAULT '',
+    genre        TEXT NOT NULL DEFAULT '',
     due_date     TEXT NOT NULL DEFAULT '',
     notes        TEXT NOT NULL DEFAULT '',
     checklist    TEXT NOT NULL DEFAULT '[]',   -- JSON: [{"text": "...", "done": false}]
@@ -54,7 +55,8 @@ CREATE INDEX IF NOT EXISTS idx_tracks_project ON tracks(project_id);
 
 -- Several audio files ("versions") per track.
 -- Loudness (LUFS / sample peak) is measured in the browser; optional "Analyse bounce"
--- (librosa) adds spectral balance, stereo width, estimated BPM/key.
+-- (librosa) adds spectral balance, 7-band shares, stereo width/correlation, clips, estimated BPM/key,
+-- and timed sections so a review can follow how the mix develops.
 CREATE TABLE IF NOT EXISTS track_audio (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     track_id       INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -69,6 +71,12 @@ CREATE TABLE IF NOT EXISTS track_audio (
     peaks          TEXT NOT NULL DEFAULT '[]', -- JSON list of 0..1 values for the waveform
     stereo_width   REAL,                      -- 0..1 from Analyse bounce (null if not run)
     spectral_json  TEXT NOT NULL DEFAULT '', -- JSON {low,mid,high} energy % 
+    bands_json     TEXT NOT NULL DEFAULT '', -- JSON 7-band energy % from Analyse bounce
+    curve_json     TEXT NOT NULL DEFAULT '', -- JSON log-spectrum {fmin,fmax,db[]} from Analyse bounce
+    sections_json  TEXT NOT NULL DEFAULT '', -- JSON list of timed bounce sections, each with a compact spectrum curve
+    stereo_corr    REAL,                      -- Pearson L/R correlation, -1..1
+    clip_count     INTEGER,                   -- samples at/near 0 dBFS
+    clip_pct       REAL,                      -- clip_count as % of all samples
     est_bpm        REAL,
     est_key        TEXT NOT NULL DEFAULT '',
     bounce_status  TEXT NOT NULL DEFAULT '', -- '' | pending | ready | error

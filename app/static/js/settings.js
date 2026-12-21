@@ -244,8 +244,10 @@
   });
 
   /* ---------------- assistant ---------------- */
-  let asModels = [];
+  let asState = { providers: [], presets: [], embedding_provider_id: "", active_chat_id: "" };
+  const asModelsById = {};
   const fillModelSelect = (sel, models, current, { preferEmbed = false } = {}) => {
+    if (!sel) return;
     const ids = Array.isArray(models) ? models.slice() : [];
     const cur = (current || "").trim();
     if (cur && !ids.includes(cur)) ids.unshift(cur);
@@ -253,8 +255,8 @@
     if (!preferred && preferEmbed) preferred = ids.find((m) => /embed/i.test(m)) || "";
     if (!preferred && ids.length) preferred = ids[0];
     if (!ids.length) {
-      sel.innerHTML = `<option value="">Test connection to load models</option>`;
-      sel.disabled = true;
+      sel.innerHTML = `<option value="${esc(cur)}">${cur ? esc(cur) : "Test connection to load models"}</option>`;
+      sel.disabled = !cur;
       return;
     }
     sel.disabled = false;
@@ -262,57 +264,192 @@
       `<option value="${esc(m)}"${m === preferred ? " selected" : ""}>${esc(m)}</option>`
     ).join("");
   };
+  const providerCard = (p) => {
+    const models = asModelsById[p.id] || [];
+    return `<div class="as-provider" data-pid="${esc(p.id)}">
+      <div class="as-provider-head">
+        <input class="input grow as-name" value="${esc(p.name || "")}" spellcheck="false" aria-label="Server name">
+        <span class="as-kind">${p.kind === "cloud" ? "Cloud" : "Local"}</span>
+        <button class="btn sm ghost as-remove" type="button">Remove</button>
+      </div>
+      <label class="field"><span class="lbl">Base URL</span>
+        <input class="input as-url" spellcheck="false" value="${esc(p.base_url || "")}" placeholder="http://127.0.0.1:8888/v1">
+        <span class="muted" style="font-size:.8rem">${p.api === "anthropic"
+          ? "Claude Messages API. Include <code>/v1</code>. Paste an Anthropic key (<code>sk-ant-…</code>). Embeddings stay on the server above."
+          : "Include <code>/v1</code>. Local LAN is fine. Cloud examples: OpenAI, OpenRouter, Groq."}</span></label>
+      <label class="field"><span class="lbl">Chat model</span>
+        <select class="input as-model"></select></label>
+      <label class="field"><span class="lbl">API key <span class="muted">(optional for some local servers)</span></span>
+        <input class="input as-key" type="password" autocomplete="off" spellcheck="false" value="${esc(p.api_key || "")}" placeholder="Leave blank if the server doesn’t need one"></label>
+      <p class="muted as-key-hint" style="margin-top:-.4rem;font-size:.8rem"${p.has_key ? "" : " hidden"}>A key is saved. Leave the field as-is to keep it, or clear it to remove.</p>
+      <div class="btn-row">
+        <button class="btn as-test" type="button">Save &amp; test</button>
+        <span class="muted as-test-result" style="font-size:.85rem"></span>
+      </div>
+    </div>`;
+  };
   const paintAssistant = (st) => {
+    asState = {
+      providers: Array.isArray(st.providers) ? st.providers : [],
+      presets: Array.isArray(st.presets) ? st.presets : [],
+      embedding_provider_id: st.embedding_provider_id || "",
+      active_chat_id: st.active_chat_id || "",
+    };
     $("#asEnabled").checked = !!st.enabled;
     $("#asWebSearch").checked = !!st.web_search;
-    $("#asBaseUrl").value = st.base_url || "";
-    $("#asApiKey").value = st.api_key || "";
-    $("#asKeyHint").hidden = !st.has_key;
-    if (Array.isArray(st.models) && st.models.length) asModels = st.models;
-    fillModelSelect($("#asModel"), asModels, st.model || "");
-    fillModelSelect($("#asEmbedModel"), asModels, st.embedding_model || "", { preferEmbed: true });
+    const presetSel = $("#asPreset");
+    presetSel.innerHTML = (asState.presets.length ? asState.presets : [
+      { id: "custom", name: "Custom server", kind: "cloud", base_url: "" },
+    ]).map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")
+      + `<option value="custom">Custom server</option>`;
+    $("#asProviders").innerHTML = asState.providers.map(providerCard).join("")
+      || `<p class="muted">Add a local or cloud chat server to get started.</p>`;
+    $$(".as-provider").forEach((card) => {
+      const p = asState.providers.find((x) => x.id === card.dataset.pid) || {};
+      fillModelSelect(card.querySelector(".as-model"), asModelsById[p.id] || [], p.model || "");
+    });
+    const embedSel = $("#asEmbedProvider");
+    const embedChoices = asState.providers.filter((p) => p.api !== "anthropic" || p.id === asState.embedding_provider_id);
+    embedSel.innerHTML = (embedChoices.length ? embedChoices : asState.providers).map((p) =>
+      `<option value="${esc(p.id)}"${p.id === asState.embedding_provider_id ? " selected" : ""}>${esc(p.name)}</option>`
+    ).join("");
+    const embedProv = asState.providers.find((p) => p.id === asState.embedding_provider_id) || asState.providers[0] || {};
+    fillModelSelect(
+      $("#asEmbedModel"),
+      asModelsById[embedProv.id] || [],
+      st.embedding_model || embedProv.embedding_model || "",
+      { preferEmbed: true },
+    );
   };
-  const assistantBody = () => ({
-    enabled: $("#asEnabled").checked,
-    web_search: $("#asWebSearch").checked,
-    base_url: $("#asBaseUrl").value.trim(),
-    model: $("#asModel").disabled ? "" : $("#asModel").value.trim(),
-    embedding_model: $("#asEmbedModel").disabled ? "" : $("#asEmbedModel").value.trim(),
-    api_key: $("#asApiKey").value,
+  const readProviders = () => $$(".as-provider").map((card) => {
+    const prev = asState.providers.find((p) => p.id === card.dataset.pid) || {};
+    const modelSel = card.querySelector(".as-model");
+    const url = card.querySelector(".as-url").value.trim();
+    let api = prev.api || "openai";
+    if (/api\.anthropic\.com/i.test(url)) api = "anthropic";
+    else if ((prev.base_url || "") !== url && !/anthropic/i.test(url)) api = "openai";
+    return {
+      id: card.dataset.pid,
+      name: card.querySelector(".as-name").value.trim(),
+      kind: prev.kind || "local",
+      api,
+      base_url: url,
+      model: modelSel.disabled ? (prev.model || "") : modelSel.value.trim(),
+      embedding_model: prev.embedding_model || "",
+      api_key: card.querySelector(".as-key").value,
+    };
   });
+  const assistantBody = () => {
+    const providers = readProviders();
+    const embedId = $("#asEmbedProvider").value || asState.embedding_provider_id;
+    const embedModel = $("#asEmbedModel").disabled ? "" : $("#asEmbedModel").value.trim();
+    providers.forEach((p) => {
+      if (p.id === embedId && embedModel) p.embedding_model = embedModel;
+    });
+    return {
+      enabled: $("#asEnabled").checked,
+      web_search: $("#asWebSearch").checked,
+      providers,
+      embedding_provider_id: embedId,
+      active_chat_id: asState.active_chat_id || embedId,
+      embedding_model: embedModel,
+    };
+  };
   const loadAssistant = () => api("GET", "/api/assistant").then(paintAssistant);
   $("#asSave").addEventListener("click", async () => {
     const saved = await api("PUT", "/api/assistant", assistantBody());
-    paintAssistant({ ...saved, models: asModels });
+    paintAssistant(saved);
     $("#asTestResult").textContent = "";
     toast("Assistant settings saved");
   });
-  $("#asTest").addEventListener("click", async () => {
-    $("#asTest").disabled = true;
-    $("#asTestResult").textContent = "Saving & testing…";
+  $("#asAddProvider").addEventListener("click", () => {
+    const presetId = $("#asPreset").value;
+    const preset = (asState.presets || []).find((p) => p.id === presetId) || {
+      name: "Custom server", kind: "cloud", api: "openai", base_url: "https://",
+    };
+    const providers = readProviders();
+    providers.push({
+      id: `new-${Date.now()}`,
+      name: preset.name,
+      kind: preset.kind || "cloud",
+      api: preset.api || "openai",
+      base_url: preset.base_url || "",
+      model: "",
+      embedding_model: "",
+      api_key: "",
+      has_key: false,
+    });
+    paintAssistant({
+      ...assistantBody(),
+      providers,
+      presets: asState.presets,
+      embedding_model: $("#asEmbedModel").value,
+      enabled: $("#asEnabled").checked,
+      web_search: $("#asWebSearch").checked,
+    });
+  });
+  $("#asProviders").addEventListener("click", async (e) => {
+    const card = e.target.closest(".as-provider");
+    if (!card) return;
+    if (e.target.closest(".as-remove")) {
+      const providers = readProviders().filter((p) => p.id !== card.dataset.pid);
+      if (!providers.length) return toast("Keep at least one chat server", true);
+      const embedId = $("#asEmbedProvider").value === card.dataset.pid ? providers[0].id : $("#asEmbedProvider").value;
+      paintAssistant({
+        ...assistantBody(),
+        providers,
+        presets: asState.presets,
+        embedding_provider_id: embedId,
+        embedding_model: $("#asEmbedModel").value,
+        enabled: $("#asEnabled").checked,
+        web_search: $("#asWebSearch").checked,
+      });
+      return;
+    }
+    const testBtn = e.target.closest(".as-test");
+    if (!testBtn) return;
+    const result = card.querySelector(".as-test-result");
+    testBtn.disabled = true;
+    result.textContent = "Saving & testing…";
     try {
-      // Persist first so URL/key are what we test (and survive a refresh).
       let saved = await api("PUT", "/api/assistant", assistantBody());
-      const r = await api("POST", "/api/assistant/test", {});
-      $("#asTestResult").textContent = r.message || (r.ok ? "OK" : "Failed");
-      if (r.models?.length) asModels = r.models;
-      let model = saved.model || "";
-      let embed = saved.embedding_model || "";
-      if (r.ok && asModels.length) {
-        if (!model) model = asModels[0];
-        if (!embed) embed = asModels.find((m) => /embed/i.test(m)) || asModels[0];
-        if (model !== saved.model || embed !== saved.embedding_model) {
-          saved = await api("PUT", "/api/assistant", { ...assistantBody(), model, embedding_model: embed });
-        }
+      const r = await api("POST", "/api/assistant/test", { provider_id: card.dataset.pid });
+      result.textContent = r.message || (r.ok ? "OK" : "Failed");
+      $("#asTestResult").textContent = result.textContent;
+      if (r.models?.length) asModelsById[card.dataset.pid] = r.models;
+      const prov = (saved.providers || []).find((p) => p.id === card.dataset.pid) || {};
+      let model = prov.model || "";
+      if (r.ok && r.models?.length && !model) model = r.models[0];
+      if (r.ok && saved.embedding_provider_id === card.dataset.pid && r.models?.length) {
+        const embed = saved.embedding_model || r.models.find((m) => /embed/i.test(m)) || "";
+        saved = await api("PUT", "/api/assistant", {
+          ...assistantBody(),
+          providers: (assistantBody().providers || []).map((p) =>
+            p.id === card.dataset.pid ? { ...p, model: model || p.model, embedding_model: embed || p.embedding_model } : p
+          ),
+          embedding_model: embed || saved.embedding_model,
+        });
+      } else if (model && model !== prov.model) {
+        saved = await api("PUT", "/api/assistant", {
+          ...assistantBody(),
+          providers: (assistantBody().providers || []).map((p) =>
+            p.id === card.dataset.pid ? { ...p, model } : p
+          ),
+        });
       }
-      paintAssistant({ ...saved, model, embedding_model: embed, models: asModels });
+      paintAssistant(saved);
       if (!r.ok) toast(r.message || "Connection failed", true);
       else toast("Connected");
     } catch (_) {
-      $("#asTestResult").textContent = "Request failed";
+      result.textContent = "Request failed";
     } finally {
-      $("#asTest").disabled = false;
+      testBtn.disabled = false;
     }
+  });
+  $("#asEmbedProvider")?.addEventListener("change", () => {
+    const id = $("#asEmbedProvider").value;
+    const p = readProviders().find((x) => x.id === id) || {};
+    fillModelSelect($("#asEmbedModel"), asModelsById[id] || [], p.embedding_model || "", { preferEmbed: true });
   });
   loadAssistant();
 

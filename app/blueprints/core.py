@@ -94,6 +94,35 @@ def assistant_put():
     return jsonify(asst.public_view(clean))
 
 
+@bp.get("/api/assistant/providers/<pid>/models")
+def assistant_provider_models(pid):
+    """Model ids for one saved chat server. The API key never leaves the server."""
+    from ..services import assistant as asst
+
+    saved = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    if not any(p["id"] == pid for p in saved["providers"]):
+        return jsonify(error="Chat server not found."), 404
+    trial = asst.chat_settings(saved, pid)
+    return jsonify(asst.list_models(trial))
+
+
+@bp.post("/api/assistant/select")
+def assistant_select():
+    """Pick the chat server and model from Producer chat."""
+    from ..services import assistant as asst
+
+    d = request.get_json(silent=True) or {}
+    prev = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    try:
+        clean = asst.select_chat(prev, str(d.get("provider_id") or ""), d.get("model"))
+    except LookupError as e:
+        return jsonify(error=str(e)), 404
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    set_setting("assistant", asst.store_settings(clean))
+    return jsonify(asst.public_view(clean))
+
+
 @bp.post("/api/assistant/test")
 def assistant_test():
     """Test using the JSON body if sent, otherwise the saved settings."""
@@ -106,6 +135,8 @@ def assistant_test():
         trial = asst.sanitise(body, previous=saved)
     else:
         trial = saved
+    pid = (body or {}).get("provider_id") if body else None
+    trial = asst.chat_settings(trial, str(pid) if pid else trial.get("active_chat_id"))
     return jsonify(asst.test_connection(trial))
 
 
@@ -120,11 +151,26 @@ def assistant_chat():
         tid = int(tid) if tid not in (None, "") else None
     except (TypeError, ValueError):
         tid = None
+    vid = d.get("version_id")
+    try:
+        vid = int(vid) if vid not in (None, "") else None
+    except (TypeError, ValueError):
+        vid = None
+    cid = d.get("compare_id")
+    try:
+        cid = int(cid) if cid not in (None, "") else None
+    except (TypeError, ValueError):
+        cid = None
     question = d.get("question") or ""
+    provider_id = str(d.get("provider_id") or "").strip() or None
+    history = d.get("history")
     if d.get("stream"):
         def events():
             try:
-                for ev in producer_chat.chat_stream(question, track_id=tid):
+                for ev in producer_chat.chat_stream(
+                    question, track_id=tid, version_id=vid, provider_id=provider_id, history=history,
+                    compare_id=cid,
+                ):
                     yield f"data: {json.dumps(ev)}\n\n"
             except ValueError as e:
                 yield f"data: {json.dumps({'error': str(e)})}\n\n"
@@ -138,7 +184,12 @@ def assistant_chat():
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     try:
-        return jsonify(producer_chat.chat(question, track_id=tid))
+        return jsonify(
+            producer_chat.chat(
+                question, track_id=tid, version_id=vid, provider_id=provider_id, history=history,
+                compare_id=cid,
+            )
+        )
     except ValueError as e:
         return jsonify(error=str(e)), 400
     except Exception as e:

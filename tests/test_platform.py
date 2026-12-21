@@ -82,6 +82,22 @@ class BackupRoundTrip(AppCase):
         self.assertFalse((self.tmp.parent / "evil.txt").exists())
 
 
+class TrackGenreTests(AppCase):
+    def test_genre_round_trip_and_partial_update(self):
+        t = self.mk_track("Genre Song")
+        self.assertEqual(t.get("genre") or "", "")
+        saved = self.c.put(f"/api/tracks/{t['id']}", json={"genre": "  Drum   and bass  "}).get_json()
+        self.assertEqual(saved["genre"], "Drum and bass")
+        kept = self.c.put(f"/api/tracks/{t['id']}", json={"title": "Genre Song"}).get_json()
+        self.assertEqual(kept["genre"], "Drum and bass")
+        board = [tr for s in self.c.get("/api/board").get_json()["stages"] for tr in s["tracks"]]
+        self.assertEqual(next(tr["genre"] for tr in board if tr["id"] == t["id"]), "Drum and bass")
+        exported = json.loads(self.c.get("/api/export/tracks.json").get_data(as_text=True))
+        self.assertEqual(exported[0]["genre"], "Drum and bass")
+        cleared = self.c.put(f"/api/tracks/{t['id']}", json={"genre": ""}).get_json()
+        self.assertEqual(cleared["genre"], "")
+
+
 class SearchExportTests(AppCase):
     def setUp(self):
         super().setUp()
@@ -96,6 +112,8 @@ class SearchExportTests(AppCase):
             return {(i["kind"], i["title"]) for i in self.c.get(f"/api/search?q={q}").get_json()}
         self.assertIn(("Project", "Summer EP"), kinds("summer"))
         self.assertIn(("Track", "Neon Nights"), kinds("neon"))
+        self.c.put(f"/api/tracks/{self.t['id']}", json={"genre": "Synthwave"})
+        self.assertIn(("Track", "Neon Nights"), kinds("synthwave"))
         self.assertIn(("Plug-in", "Pro-Q 3"), kinds("fab q"), "tokens are ANDed across name + vendor")
         self.assertIn(("Plug-in", "Pro-Q 3"), kinds("vocal+air"), "preset names are searchable")
         self.assertIn(("Collection", "Mix bus"), kinds("bus"))
@@ -111,6 +129,7 @@ class SearchExportTests(AppCase):
         self.assertTrue(c.startswith("\ufeff") or c.startswith("Name") or "Name" in c.splitlines()[0])
         self.assertIn("Pro-Q 3", c)
         self.assertIn("Neon Nights", self.c.get("/api/export/tracks.csv").get_data(as_text=True))
+        self.assertIn("Genre", self.c.get("/api/export/tracks.csv").get_data(as_text=True).splitlines()[0])
         every = json.loads(self.c.get("/api/export/everything.json").get_data(as_text=True))
         self.assertEqual({"plugins", "tracks", "projects", "collections"} - set(every), set())
         self.assertNotIn("SECRET-123", json.dumps(every))

@@ -76,6 +76,8 @@
     let slotB = null;
     let cur = "A";
     let matchLoud = true;
+    let statsMore = false;
+    let compareState = { key: "", summary: "", pending: false };
     let loop = { start: null, end: null, on: false };
     let sel = null;                       // live drag selection {a, b} in seconds
     let hoverX = null;
@@ -105,10 +107,19 @@
           <button type="button" class="ap-play" id="apPlay" title="Play / pause (Space)">${I.play}</button>
           <span class="ap-time mono"><span id="apCur">0:00</span> / <span id="apDur">0:00</span></span>
           <span class="grow"></span>
+          <button type="button" class="btn sm primary ap-ask" id="apAsk" title="Open Producer chat with this track and the version you’re viewing">Ask</button>
           <button type="button" class="ap-chip" id="apLoop" title="Loop the selected region (drag on the waveform to select)">${I.loop}<span>Loop</span></button>
           <button type="button" class="ap-chip" id="apLoopClear" title="Clear loop region" hidden>${I.x}</button>
         </div>
         <div class="ap-stats" id="apStats"></div>
+        <div class="ap-spec" id="apSpec" hidden>
+          <div class="ap-spec-head">
+            <span>Spectrum</span>
+            <span class="ap-spec-legend" id="apSpecLegend"></span>
+          </div>
+          <canvas id="apSpecCanvas" aria-label="Spectrum"></canvas>
+          <p class="ap-spec-note muted" id="apSpecNote"></p>
+        </div>
 
         <div class="tm-label tm-label-row"><span>Comments</span><span class="cl-count" id="apCmCount"></span></div>
         <div class="cl ap-cm-box">
@@ -344,8 +355,22 @@
       loop.on = !loop.on; paintLoop();
     });
     loopClear.addEventListener("click", () => { loop = { start: null, end: null, on: false }; paintLoop(); });
+    $("#apAsk")?.addEventListener("click", () => {
+      halt();
+      const q = new URLSearchParams({ track: String(track.id) });
+      if (slotB && slotA) {
+        q.set("version", String(slotA));
+        q.set("compare", String(slotB));
+      } else {
+        const vid = viewId();
+        if (vid) q.set("version", String(vid));
+      }
+      location.href = `/chat?${q}`;
+    });
 
     new ResizeObserver(() => draw()).observe(waveEl);
+    const specCanvas = $("#apSpecCanvas");
+    if (specCanvas) new ResizeObserver(() => paintSpectrum()).observe(specCanvas);
 
     /* ---------- transport ---------- */
     playBtn.addEventListener("click", toggle);
@@ -401,6 +426,7 @@
       const wasPlaying = playing, t = now();
       halt();
       slotB = id; cur = "A";
+      if (id) statsMore = true;
       for (const [vid, e] of els) if (!activeIds().includes(vid)) { e.pause(); }
       refreshAll();
       seek(t);
@@ -422,23 +448,59 @@
       if (!v) { box.innerHTML = ""; return; }
       if (failed.has(v.id) && !v.analysed) {
         box.innerHTML = `<span class="muted">Waveform and loudness aren't available for this file type in your browser, but it will still play.</span>`;
+        paintSpectrum();
         return;
       }
       const loudPending = analysing.has(v.id) || (v.lufs == null && !v.analysed && !failed.has(v.id));
       const bounceBits = [];
+      let bandsHtml = "";
+      let bounceNote = "";
       if (v.bounce_status === "ready") {
         if (v.stereo_width != null) bounceBits.push(`<span class="ap-stat" title="Stereo width from mid/side energy. 0% is mono; higher is wider."><i>Width</i><b>${Math.round(v.stereo_width * 100)}</b><em>%</em></span>`);
+        if (v.stereo_corr != null) bounceBits.push(`<span class="ap-stat" title="Left/right correlation. Near +1 is mono-safe; near 0 or negative often collapses or sounds odd in mono."><i>Corr</i><b>${Number(v.stereo_corr).toFixed(2)}</b></span>`);
+        if (v.clip_count != null) bounceBits.push(`<span class="ap-stat" title="Samples at or near 0 dBFS on the original file. 0 is clean."><i>Clips</i><b>${Number(v.clip_count)}</b></span>`);
         const sp = v.spectral || {};
         if (sp.low != null) bounceBits.push(`<span class="ap-stat" title="Share of energy below 250 Hz / 250 Hz–4 kHz / above 4 kHz."><i>Low/Mid/High</i><b>${Math.round(sp.low)}/${Math.round(sp.mid)}/${Math.round(sp.high)}</b><em>%</em></span>`);
         if (v.est_bpm != null) bounceBits.push(`<span class="ap-stat" title="BPM estimated from this bounce. Track BPM is filled only if it was empty."><i>Est. BPM</i><b>${Math.round(v.est_bpm)}</b></span>`);
         if (v.est_key) bounceBits.push(`<span class="ap-stat" title="Key estimated from this bounce. Track key is filled only if it was empty."><i>Est. key</i><b>${esc(v.est_key)}</b></span>`);
+        const bd = v.bands || {};
+        const bandKeys = [["sub","Sub"],["bass","Bass"],["low_mid","Lo-mid"],["mid","Mid"],["presence","Pres"],["high","High"],["air","Air"]];
+        if (bd.sub != null) {
+          const tip = "7-band energy share: sub under 60 Hz, bass 60–250, low-mid 250–500, mid 500–2k, presence 2–4k, high 4–8k, air 8k+.";
+          bandsHtml = `<div class="ap-stats-line ap-bands" title="${tip}">${bandKeys.map(([k, lab]) =>
+            `<span><i>${lab}</i><b>${Math.round(bd[k] || 0)}</b></span>`).join("")}</div>`;
+        }
+        const sections = Array.isArray(v.sections) ? v.sections : [];
+        if (sections.length) {
+          bandsHtml += `<div class="ap-sections" title="Timed slices from Analyse bounce. Level is relative to the loudest section, not LUFS. Click a row to seek.">
+            <div class="ap-sections-head"><span>Sections</span><span>Level</span><span>Width</span><span>Sub/Bass/Mid/High</span></div>
+            ${sections.map((s) => {
+              const bands = s.bands || {};
+              const tone = [bands.sub, bands.bass, bands.mid, bands.high].every((n) => n != null)
+                ? `${Math.round(bands.sub || 0)}/${Math.round(bands.bass || 0)}/${Math.round(bands.mid || 0)}/${Math.round((bands.high || 0) + (bands.air || 0))}`
+                : "–";
+              const level = Number(s.level_db);
+              const levelTxt = Number.isFinite(level) ? `${level.toFixed(1)} dB` : "–";
+              const width = s.stereo_width != null ? `${Math.round(Number(s.stereo_width) * 100)}%` : "–";
+              return `<button type="button" class="ap-section" data-seek="${Number(s.start) || 0}">
+                <span class="mono">${esc(fmtClock(s.start))}–${esc(fmtClock(s.end))}</span>
+                <span>${esc(levelTxt)}</span>
+                <span>${esc(width)}</span>
+                <span class="mono">${esc(tone)}</span>
+              </button>`;
+            }).join("")}
+          </div>`;
+        } else {
+          bandsHtml += `<p class="muted ap-sections-note">Re-analyse this bounce to measure timed sections.</p>`;
+        }
       } else if (v.bounce_status === "pending") {
         const pct = Number(v.bounce_pct) || 0;
         const label = v.bounce_progress || "Analysing bounce…";
-        bounceBits.push(`<span class="muted" title="Analyse bounce is running on the full file.">${esc(label)}${pct ? ` · ${pct}%` : ""}</span>`);
+        bounceNote = `<span class="muted" title="Analyse bounce is running on the full file.">${esc(label)}${pct ? ` · ${pct}%` : ""}</span>`;
       } else if (v.bounce_status === "error") {
-        bounceBits.push(`<span class="muted" title="${esc(v.bounce_error || "error")}">Bounce analyse failed: ${esc(v.bounce_error || "error")}</span>`);
+        bounceNote = `<span class="muted" title="${esc(v.bounce_error || "error")}">Bounce analyse failed: ${esc(v.bounce_error || "error")}</span>`;
       }
+      const hasMore = bounceBits.length > 0 || !!bandsHtml || !!(slotB && (byId(slotB)?.bounce_status === "ready" || v.bounce_status === "ready"));
       // Don't hide bounce stats while browser loudness is still chewing a large WAV
       const loudTip = loudPending
         ? "Large WAVs can take a few minutes to measure loudness in the browser."
@@ -447,10 +509,211 @@
         ? `<span class="muted" title="${esc(loudTip)}">Analysing loudness…</span>`
         : `<span class="ap-stat" title="${esc(loudTip)}"><i>Loudness</i><b>${v.lufs == null ? "–" : v.lufs.toFixed(1)}</b><em>LUFS</em></span>
         <span class="ap-stat" title="Sample peak (not true peak), in dBFS."><i>Peak</i><b>${fmtDb(v.peak_db)}</b><em>dBFS</em></span>
+        ${v.lufs != null && v.peak_db != null ? `<span class="ap-stat" title="Crest / PLR: sample peak minus integrated LUFS. Loud masters often sit around 6–10 dB; quieter mixdowns are often higher."><i>PLR</i><b>${(v.peak_db - v.lufs).toFixed(1)}</b><em>dB</em></span>` : ""}
         <span class="ap-stat" title="Duration of this audio version."><i>Length</i><b>${fmtClock(v.duration)}</b></span>`;
+      const moreBtn = hasMore
+        ? `<button type="button" class="btn ghost sm ap-more" data-more aria-expanded="${statsMore ? "true" : "false"}">${statsMore ? "Less" : "More"}</button>`
+        : "";
       box.innerHTML = `
-        ${loudBlock}
-        ${bounceBits.join("")}`;
+        <div class="ap-stats-line ap-stats-main">${loudBlock}${bounceNote}${moreBtn}</div>
+        ${statsMore && bounceBits.length ? `<div class="ap-stats-line">${bounceBits.join("")}</div>` : ""}
+        ${statsMore ? bandsHtml : ""}
+        ${statsMore && slotB ? `<p class="muted ap-compare" title="Measured B minus A from Analyse bounce. Louder or wider is a change, not a verdict.">${esc(compareLine())}</p>` : ""}`;
+      paintSpectrum();
+      if (statsMore && slotB) ensureCompare();
+    }
+
+    function compareKey() {
+      if (!slotB || !slotA) return "";
+      const A = byId(slotA), B = byId(slotB);
+      return [slotA, slotB, A?.bounce_status || "", B?.bounce_status || "", A?.bounce_analysed_at || "", B?.bounce_analysed_at || ""].join(":");
+    }
+
+    function compareLine() {
+      const key = compareKey();
+      if (!key) return "";
+      if (compareState.key === key && compareState.summary) return compareState.summary;
+      const A = byId(slotA), B = byId(slotB);
+      if (A?.bounce_status !== "ready" || B?.bounce_status !== "ready") {
+        return "Analyse both versions to compare measurements.";
+      }
+      return compareState.pending ? "Comparing measurements…" : "Comparing measurements…";
+    }
+
+    async function ensureCompare() {
+      const key = compareKey();
+      if (!key) return;
+      const A = byId(slotA), B = byId(slotB);
+      if (A?.bounce_status !== "ready" || B?.bounce_status !== "ready") {
+        compareState = { key, summary: "Analyse both versions to compare measurements.", pending: false };
+        return;
+      }
+      if (compareState.key === key && (compareState.summary || compareState.pending)) return;
+      compareState = { key, summary: "", pending: true };
+      try {
+        const data = await api("GET", `/api/versions/compare?a=${slotA}&b=${slotB}`);
+        if (compareKey() !== key) return;
+        compareState = { key, summary: data.summary || "B − A: measurements are close.", pending: false };
+      } catch (_) {
+        if (compareKey() !== key) return;
+        compareState = { key, summary: "Could not compare these versions.", pending: false };
+      }
+      if (!destroyed) paintStats();
+    }
+    $("#apStats").addEventListener("click", (e) => {
+      const sec = e.target.closest("[data-seek]");
+      if (sec && sec.classList.contains("ap-section")) {
+        seek(Number(sec.dataset.seek) || 0);
+        return;
+      }
+      if (!e.target.closest("[data-more]")) return;
+      statsMore = !statsMore;
+      paintStats();
+      if (statsMore) requestAnimationFrame(() => paintSpectrum());
+    });
+
+    const SPEC_BANDS = [["sub","Sub"],["bass","Bass"],["low_mid","Lo-mid"],["mid","Mid"],["presence","Pres"],["high","High"],["air","Air"]];
+    const hasCurve = (v) => Array.isArray(v?.curve?.db) && v.curve.db.length >= 8;
+    const hasBands = (v) => v?.bands && v.bands.sub != null;
+    const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+    function fitSpecCanvas(canvas) {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, canvas.clientWidth);
+      const h = Math.max(1, canvas.clientHeight);
+      const tw = Math.round(w * dpr), th = Math.round(h * dpr);
+      if (canvas.width !== tw || canvas.height !== th) { canvas.width = tw; canvas.height = th; }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w, h };
+    }
+
+    function drawSpecGrid(ctx, w, h, pad, ticks) {
+      const border = cssVar("--border"), text = cssVar("--muted");
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      const plotW = w - pad.l - pad.r, plotH = h - pad.t - pad.b;
+      for (const tick of ticks) {
+        const y = pad.t + tick.t * plotH;
+        ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + plotW, y); ctx.stroke();
+        ctx.fillStyle = text; ctx.font = "10px ui-monospace, monospace";
+        ctx.fillText(tick.label, 4, y + 3);
+      }
+      return { plotW, plotH };
+    }
+
+    function drawCurve(ctx, curve, color, pad, plotW, plotH, fill) {
+      const db = curve.db.map(Number);
+      const n = db.length;
+      const xAt = (i) => pad.l + (n === 1 ? 0 : (i / (n - 1)) * plotW);
+      const yAt = (v) => pad.t + ((0 - Math.max(-48, Math.min(0, v))) / 48) * plotH;
+      ctx.beginPath();
+      db.forEach((v, i) => { const x = xAt(i), y = yAt(v); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      if (fill) {
+        ctx.lineTo(xAt(n - 1), pad.t + plotH);
+        ctx.lineTo(xAt(0), pad.t + plotH);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.beginPath();
+        db.forEach((v, i) => { const x = xAt(i), y = yAt(v); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    function drawBandBars(ctx, series, pad, plotW, plotH) {
+      const n = SPEC_BANDS.length;
+      const groupW = plotW / n;
+      const barW = Math.min(14, groupW * (series.length > 1 ? 0.28 : 0.42));
+      series.forEach((s, si) => {
+        ctx.fillStyle = s.color;
+        SPEC_BANDS.forEach(([k], i) => {
+          const share = Math.max(0, Number(s.bands[k]) || 0);
+          const h = (share / 100) * plotH;
+          const cx = pad.l + i * groupW + groupW / 2;
+          const x = series.length > 1 ? cx + (si === 0 ? -barW - 1 : 1) : cx - barW / 2;
+          ctx.fillRect(x, pad.t + plotH - h, barW, h);
+        });
+      });
+    }
+
+    function paintSpectrum() {
+      const box = $("#apSpec"), canvas = $("#apSpecCanvas");
+      const legend = $("#apSpecLegend"), note = $("#apSpecNote");
+      if (!box || !canvas) return;
+      if (!statsMore) { box.hidden = true; return; }
+      const A = byId(slotA);
+      const B = slotB ? byId(slotB) : null;
+      const comparing = !!B;
+      const useCurves = comparing ? (hasCurve(A) && hasCurve(B)) : hasCurve(A);
+      const useBands = !useCurves && (comparing ? (hasBands(A) && hasBands(B)) : hasBands(A));
+
+      if (!useCurves && !useBands) {
+        const need = comparing && ((A?.bounce_status === "ready") !== (B?.bounce_status === "ready"));
+        if (need) {
+          box.hidden = false;
+          legend.innerHTML = "";
+          note.textContent = "Analyse both versions to overlay their spectra.";
+          const { ctx, w, h } = fitSpecCanvas(canvas);
+          ctx.clearRect(0, 0, w, h);
+        } else box.hidden = true;
+        return;
+      }
+
+      box.hidden = false;
+      const accent = cssVar("--accent"), warn = cssVar("--warn"), muted = cssVar("--muted");
+      if (comparing) {
+        legend.innerHTML = `<span class="a"><i></i>A ${esc(A.label)}</span><span class="b"><i></i>B ${esc(B.label)}</span>`;
+      } else {
+        legend.innerHTML = `<span class="a"><i></i>${esc(A.label)}</span>`;
+      }
+
+      const { ctx, w, h } = fitSpecCanvas(canvas);
+      const pad = { l: 28, r: 8, t: 8, b: 18 };
+      const ticks = useCurves
+        ? [0, -12, -24, -36, -48].map((db) => ({ t: (0 - db) / 48, label: String(db) }))
+        : [0, 25, 50, 75, 100].map((p) => ({ t: 1 - p / 100, label: `${p}` }));
+      const { plotW, plotH } = drawSpecGrid(ctx, w, h, pad, ticks);
+
+      if (useCurves) {
+        if (comparing) {
+          drawCurve(ctx, B.curve, warn, pad, plotW, plotH, null);
+          drawCurve(ctx, A.curve, accent, pad, plotW, plotH, null);
+        } else {
+          const fill = cssVar("--accent-soft") || "transparent";
+          drawCurve(ctx, A.curve, accent, pad, plotW, plotH, fill);
+        }
+        const fmin = Number(A.curve.fmin) || 30, fmax = Number(A.curve.fmax) || 16000;
+        ctx.fillStyle = muted; ctx.font = "10px ui-monospace, monospace";
+        for (const hz of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+          if (hz < fmin || hz > fmax) continue;
+          const x = pad.l + (Math.log(hz / fmin) / Math.log(fmax / fmin)) * plotW;
+          const lab = hz >= 1000 ? `${hz / 1000}k` : String(hz);
+          ctx.fillText(lab, x - 8, h - 4);
+        }
+        note.textContent = comparing
+          ? "Each curve is scaled to its own peak, so this compares tone rather than loudness."
+          : "Mean spectrum of this version, scaled to its peak.";
+        if (comparing && (!hasCurve(A) || !hasCurve(B))) {
+          note.textContent = "Re-analyse both versions for the finer spectrum overlay.";
+        }
+      } else {
+        const series = comparing
+          ? [{ bands: A.bands, color: accent }, { bands: B.bands, color: warn }]
+          : [{ bands: A.bands, color: accent }];
+        drawBandBars(ctx, series, pad, plotW, plotH);
+        ctx.fillStyle = muted; ctx.font = "10px ui-monospace, monospace";
+        SPEC_BANDS.forEach(([, lab], i) => {
+          const x = pad.l + (i + 0.5) * (plotW / SPEC_BANDS.length);
+          ctx.fillText(lab, x - 12, h - 4);
+        });
+        note.textContent = comparing
+          ? "7-band share overlay. Re-analyse both versions for the finer spectrum curve."
+          : "7-band energy share. Re-analyse this version for the finer spectrum curve.";
+      }
     }
 
     /* ---------- comments ---------- */
@@ -531,7 +794,7 @@
             <input class="ap-ver-label" value="${esc(v.label)}" maxlength="60" aria-label="Version name">
             <div class="ap-ver-meta">${esc(meta)}</div>
           </div>
-          <button type="button" class="btn sm ap-analyse" data-analyse ${v.bounce_status === "pending" ? "disabled" : ""} title="Spectral balance, stereo width, estimated BPM/key (optional librosa)">${analyseLabel}</button>
+          <button type="button" class="btn sm ap-analyse" data-analyse ${v.bounce_status === "pending" ? "disabled" : ""} title="Spectrum, stereo width/correlation, clips, estimated BPM/key (optional librosa)">${analyseLabel}</button>
           <a class="icon-btn" href="${esc(v.url)}" download="${esc(v.original_name || v.label)}" title="Download">${I.dl}</a>
           <button type="button" class="icon-btn ap-ver-del" data-del title="Delete this version">${I.x}</button>
         </div>`;
@@ -625,6 +888,7 @@
       const v = await api("PUT", `/api/versions/${id}`, { label });
       byId(id).label = v.label;
       paintAB();
+      paintSpectrum();
     });
     $("#apVersions").addEventListener("keydown", (e) => {
       if (e.target.classList.contains("ap-ver-label") && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
@@ -748,7 +1012,7 @@
       },
       stop: halt,
       /* called when the tab becomes visible so the canvas can size itself */
-      show() { requestAnimationFrame(() => { draw(); paintMarkers(); }); },
+      show() { requestAnimationFrame(() => { draw(); paintMarkers(); paintSpectrum(); }); },
       get count() { return versions.length; },
     };
   }

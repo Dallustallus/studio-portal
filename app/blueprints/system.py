@@ -161,7 +161,7 @@ def search():
         out.append({"kind": "Project", "title": r["name"], "sub": " · ".join(x for x in (r["type"], r["artist"], "archived" if r["archived"] else "") if x),
                     "url": f"/projects/{r['id']}"})
 
-    w, p = _match(["t.title", "t.artist", "t.notes", "t.isrc", "COALESCE(pr.name, '')"], toks)
+    w, p = _match(["t.title", "t.artist", "t.notes", "t.isrc", "t.genre", "COALESCE(pr.name, '')"], toks)
     for r in rows(f"SELECT t.id, t.title, t.project_id, COALESCE(pr.name, '') AS project, s.name AS stage "
                   "FROM tracks t LEFT JOIN projects pr ON pr.id = t.project_id JOIN stages s ON s.id = t.stage_id "
                   f"WHERE {w} ORDER BY CASE WHEN lower(t.title) LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, t.title COLLATE NOCASE LIMIT 8",
@@ -263,7 +263,7 @@ def _tracks_export() -> list[dict]:
         checklist = json.loads(t["checklist"] or "[]")
         out.append({
             "project": t["project"], "title": t["title"], "artist": t["artist"], "stage": t["stage"], "bpm": t["bpm"],
-            "key": t["musical_key"], "due": t["due_date"], "isrc": t["isrc"], "notes": t["notes"],
+            "key": t["musical_key"], "genre": t.get("genre") or "", "due": t["due_date"], "isrc": t["isrc"], "notes": t["notes"],
             "checklist": checklist, "credits": json.loads(t["credits"] or "[]"),
             "time_seconds": time.get(t["id"], 0), "plugins_used": plugs.get(t["id"], []), "versions": versions.get(t["id"], []),
             "cubase_project": t["cubase_path"], "cubase_last_saved": t["cubase_modified"],
@@ -278,12 +278,12 @@ def export_tracks_json():
 
 @bp.get("/api/export/tracks.csv")
 def export_tracks_csv():
-    head = ["Project", "Title", "Artist", "Stage", "BPM", "Key", "Due", "ISRC", "Checklist done", "Checklist total", "Time (hours)",
+    head = ["Project", "Title", "Artist", "Stage", "BPM", "Key", "Genre", "Due", "ISRC", "Checklist done", "Checklist total", "Time (hours)",
             "Versions", "Latest LUFS", "Plug-ins used", "Credits", "Cubase project", "Cubase last saved", "Notes"]
     data = []
     for t in _tracks_export():
         last = next((v["lufs"] for v in reversed(t["versions"]) if v["lufs"] is not None), "")
-        data.append([t["project"], t["title"], t["artist"], t["stage"], t["bpm"] or "", t["key"], t["due"], t["isrc"],
+        data.append([t["project"], t["title"], t["artist"], t["stage"], t["bpm"] or "", t["key"], t.get("genre") or "", t["due"], t["isrc"],
                      sum(1 for c in t["checklist"] if c.get("done")), len(t["checklist"]), round(t["time_seconds"] / 3600, 2),
                      len(t["versions"]), last, "; ".join(t["plugins_used"]),
                      "; ".join(f"{c.get('name', '')} ({c.get('role', '')}{', ' + str(c['split']) + '%' if c.get('split') not in (None, '') else ''})" for c in t["credits"]),

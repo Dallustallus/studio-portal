@@ -85,7 +85,7 @@ class ManualsApi(AppCase):
             },
         )
 
-        def fake_request(method, url, api_key="", body=None, timeout=8.0):
+        def fake_request(method, url, api_key="", body=None, timeout=8.0, api="openai"):
             if url.endswith("/embeddings"):
                 return {"data": [{"embedding": [1.0, 0.0, 0.0], "index": 0}]}
             if url.endswith("/chat/completions"):

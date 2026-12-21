@@ -188,7 +188,7 @@ def index_manual(manual_id: int) -> None:
     m = one("SELECT * FROM studio_manuals WHERE id = ?", (manual_id,))
     if not m:
         return
-    settings = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    settings = asst.embed_settings(asst.load_settings(get_setting("assistant", asst.DEFAULTS)))
     if not (settings.get("embedding_model") or "").strip():
         raise ValueError("Set an embedding model in Settings → Assistant.")
     if not (settings.get("base_url") or "").strip():

@@ -5,6 +5,195 @@ Newest version first. Use: **Features** / **Changes** / **Bugs**.
 
 ---
 
+# Version 0.29
+
+## Features
+
+- Producer chat shortlists plug-ins you own from function tags, descriptions, notes, favourites, ratings and usage history, then prefers manuals for those candidates. Suggestions should say which catalogue source supports them. If nothing matches, chat is told the catalogue does not show a match, and it should not recommend a plug-in you do not own.
+
+---
+
+# Version 0.28
+
+## Features
+
+- A/B compare measures B minus A when both versions have Analyse bounce results: loudness, peak, width, correlation, clips, bands, spectrum and aligned sections. **More** shows one short comparison line. **Ask** during A/B sends both versions to Producer chat, which describes the differences and where to listen without declaring a winner.
+
+---
+
+# Version 0.27
+
+## Features
+
+- Analyse bounce stores a reduced spectrogram: the whole-song 48-bin curve, plus a 16-bin log spectrum on each timed section. Each curve is dB relative to that curve’s own peak. Producer chat receives the labelled numbers so a review can talk about tone over time. Re-run Analyse bounce on older versions to fill section curves.
+
+---
+
+# Version 0.26
+
+## Features
+
+- Analyse bounce also measures timed sections: bar-aligned when BPM is known, otherwise about eight equal parts. Each slice has relative level, width, correlation, 7-band shares and clip count. The Audio tab lists them under **More**, and clicking a row seeks the waveform. Producer chat can talk about how the mix develops. Re-run Analyse bounce on older versions to fill sections. Section level is not LUFS.
+
+---
+
+# Version 0.25
+
+## Changes
+
+- Sidebar rows have a small gap so hover and active highlights no longer touch.
+
+---
+
+# Version 0.24
+
+## Features
+
+- Producer chat model picker: each local or cloud server opens a submenu of that server’s models. Picking a model switches the server and saves the choice.
+
+---
+
+# Version 0.23
+
+## Changes
+
+- Audio tab stays on the loudness line by default. **More** opens bounce stats, the 7-band shares and the spectrum. Starting A/B opens **More** so the overlay is next to playback.
+
+---
+
+# Version 0.22
+
+## Features
+
+- Audio tab **Spectrum**: Analyse bounce stores a log-frequency curve. The graph shows the current version, and when A/B is on it overlays both versions so mixdowns and masters can be compared by tone. Curves are scaled to each file’s peak. Older analysed versions still show the 7-band overlay until re-analysed.
+
+---
+
+# Version 0.21
+
+## Changes
+
+- Producer chat header matches the rest of the app: **Track context** is a search field in the toolbar, and **New chat** is a compact pill beside it.
+
+---
+
+# Version 0.20
+
+## Features
+
+- Producer chat sends the current conversation so follow-up questions can refer to earlier answers. **New chat** clears the thread. History is kept in full until a size cap drops the oldest turns.
+
+---
+
+# Version 0.19
+
+## Features
+
+- Tracks have a genre dropdown on the Details tab, with Other for a custom name. Genre shows on board cards, is searchable and exported, and is included in Producer chat context.
+
+---
+
+# Version 0.18
+
+## Features
+
+- Settings → Assistant can add Anthropic. Chat uses Claude’s native Messages API (`x-api-key`, `/v1/messages`), not the OpenAI compatibility layer. Producer chat can pick Claude like any other server. Manuals stay indexed on the embeddings server.
+
+## Bugs
+
+- Testing a cloud chat server now hits that server, not the embeddings host.
+
+---
+
+# Version 0.17
+
+## Features
+
+- Settings → Assistant can keep several OpenAI-compatible chat servers, local or cloud. Producer chat has a model picker, like Cursor, to switch between them. Manuals stay indexed on the chosen embeddings server.
+
+---
+
+# Version 0.16
+
+## Bugs
+
+- Producer chat web search keeps pages that match the question, drops grammar and shopping hits, and no longer treats “Client Challenge” walls as sources. Mix questions skip Cubase manual chunks. Replies list only the citations they actually used.
+
+---
+
+# Version 0.15
+
+## Bugs
+
+- Producer chat keeps the compact “Thinking…” bubble until the first reply text arrives, instead of switching early to an empty wide waiting bubble.
+
+---
+
+# Version 0.14
+
+## Bugs
+
+- A bounce or master review no longer searches the web, so unrelated pages are not cited. Chat is told to cite [1], [2] only when sources exist, and to write a short review instead of a pass/fail checklist.
+
+---
+
+# Version 0.13
+
+## Changes
+
+- Producer chat now reads bounce numbers as linear power shares, typical stereo width, and commercial loudness, so a finished master or reference is not treated as bass-heavy, high-less, or almost mono.
+
+---
+
+# Version 0.12
+
+## Bugs
+
+- Producer chat no longer sends Unsloth the Settings key placeholder. A rejected or missing Unsloth API key now tells you to paste a current `sk-unsloth-…` key in Settings → Assistant.
+
+---
+
+# Version 0.11
+
+## Changes
+
+- Audio tab stats sit on three rows: loudness, bounce summary, then the 7-band shares. **Ask** sits with the transport controls and uses the theme accent colour.
+
+---
+
+# Version 0.10
+
+## Features
+
+- Audio tab **Ask** opens Producer chat with that track and the version you are viewing, including its bounce numbers.
+- Producer chat track context is a styled picker with live filter (title, artist, project) instead of the native dropdown. The list includes every non-archived track.
+
+## Changes
+
+- `/api/tracks/recent` returns all non-archived tracks so chat search can find any of them.
+
+## Bugs
+
+- (None specific to this release.)
+
+---
+
+# Version 0.9
+
+## Features
+
+- Analyse bounce also stores stereo correlation, clip count, and a 7-band energy share (sub / bass / low-mid / mid / presence / high / air). Shown on the Audio tab next to width and the old low/mid/high readout. The Audio tab also shows crest/PLR (sample peak minus LUFS) from the existing loudness numbers. Producer chat gets those bounce stats plus PLR. Re-run Analyse bounce on older versions to fill the new fields.
+
+## Changes
+
+- Chat mix-diagnosis still skips manuals; clip / correlation / spectrum questions count as bounce questions.
+
+## Bugs
+
+- (None specific to this release.)
+
+---
+
 # Version 0.8
 
 ## Features

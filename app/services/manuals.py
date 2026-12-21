@@ -1,7 +1,8 @@
 """Plug-in manuals: PDF extract → chunks → embeddings → ask-with-citations.
 
-Optional dependency: pypdf (see requirements-assistant.txt). Embeddings and chat
-use the OpenAI-compatible server from Settings → Assistant.
+Optional dependency: pypdf (see requirements-assistant.txt). Embeddings use the
+OpenAI-compatible embeddings server; chat uses the selected server (OpenAI-style
+or native Anthropic Messages API).
 """
 from __future__ import annotations
 
@@ -133,7 +134,7 @@ def index_manual(manual_id: int) -> None:
     m = one("SELECT * FROM plugin_manuals WHERE id = ?", (manual_id,))
     if not m:
         return
-    settings = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    settings = asst.embed_settings(asst.load_settings(get_setting("assistant", asst.DEFAULTS)))
     if not (settings.get("embedding_model") or "").strip():
         raise ValueError("Set an embedding model in Settings → Assistant.")
     if not (settings.get("base_url") or "").strip():
@@ -215,12 +216,14 @@ def ask_plugin(plugin_id: int, question: str) -> dict:
     if not plug:
         raise LookupError("Plug-in not found.")
 
-    settings = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
-    if not settings.get("enabled"):
+    saved = asst.load_settings(get_setting("assistant", asst.DEFAULTS))
+    if not saved.get("enabled"):
         raise ValueError("Enable the assistant in Settings → Assistant first.")
+    settings = asst.chat_settings(saved)
+    embed = asst.embed_settings(saved)
     if not (settings.get("model") or "").strip():
         raise ValueError("Choose a chat model in Settings → Assistant.")
-    if not (settings.get("embedding_model") or "").strip():
+    if not (embed.get("embedding_model") or "").strip():
         raise ValueError("Choose an embedding model in Settings → Assistant.")
 
     manuals = rows("SELECT * FROM plugin_manuals WHERE plugin_id = ?", (plugin_id,))
@@ -243,7 +246,7 @@ def ask_plugin(plugin_id: int, question: str) -> dict:
     if not chunks:
         raise ValueError("Manuals have no searchable text yet.")
 
-    q_emb = _embed_texts(settings, [q])[0]
+    q_emb = _embed_texts(embed, [q])[0]
     scored = []
     for ch in chunks:
         try:
@@ -343,13 +346,20 @@ def _embed_texts(
     total = len(texts)
     for i in range(0, total, batch):
         part = texts[i : i + batch]
-        payload = asst._request_json(
-            "POST",
-            url,
-            api_key=settings.get("api_key") or "",
-            body={"model": settings["embedding_model"], "input": part},
-            timeout=120.0,
-        )
+        try:
+            payload = asst._request_json(
+                "POST",
+                url,
+                api_key=settings.get("api_key") or "",
+                body={"model": settings["embedding_model"], "input": part},
+                timeout=120.0,
+            )
+        except Exception as e:
+            import urllib.error
+
+            if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
+                raise ValueError(asst.auth_error_message(e, settings.get("api_key") or "")) from e
+            raise
         if not isinstance(payload, dict):
             raise ValueError("Embeddings API returned an unexpected response.")
         data = payload.get("data") or []
@@ -373,61 +383,126 @@ def _embed_texts(
     return out
 
 
-def _chat_messages(system: str, user: str) -> list[dict]:
+def _chat_messages(system: str, user: str, history: list[dict] | None = None) -> list[dict]:
     return [
         {"role": "system", "content": system},
+        *(history or []),
         {"role": "user", "content": user},
     ]
 
 
-def _chat(settings: dict, system: str, user: str) -> str:
+def _anthropic_body(
+    settings: dict,
+    system: str,
+    user: str,
+    stream: bool = False,
+    history: list[dict] | None = None,
+) -> dict:
+    body = {
+        "model": settings["model"],
+        "max_tokens": asst.ANTHROPIC_MAX_TOKENS,
+        "system": system,
+        "messages": [*(history or []), {"role": "user", "content": user}],
+    }
+    if stream:
+        body["stream"] = True
+    return body
+
+
+def _chat(settings: dict, system: str, user: str, history: list[dict] | None = None) -> str:
     root = asst._api_root(settings.get("base_url") or "")
-    url = urljoin(root + "/", "chat/completions")
-    payload = asst._request_json(
-        "POST",
-        url,
-        api_key=settings.get("api_key") or "",
-        body={
-            "model": settings["model"],
-            "messages": _chat_messages(system, user),
-            "temperature": 0.2,
-        },
-        timeout=120.0,
-    )
+    style = asst.api_style(settings)
+    try:
+        if style == "anthropic":
+            payload = asst._request_json(
+                "POST",
+                urljoin(root + "/", "messages"),
+                api_key=settings.get("api_key") or "",
+                body=_anthropic_body(settings, system, user, history=history),
+                timeout=120.0,
+                api=style,
+            )
+            text = asst.anthropic_text(payload if isinstance(payload, dict) else None)
+            if not text:
+                raise ValueError("Chat API returned an unexpected response.")
+            return text
+        payload = asst._request_json(
+            "POST",
+            urljoin(root + "/", "chat/completions"),
+            api_key=settings.get("api_key") or "",
+            body={
+                "model": settings["model"],
+                "messages": _chat_messages(system, user, history),
+                "temperature": 0.2,
+            },
+            timeout=120.0,
+            api=style,
+        )
+    except Exception as e:
+        import urllib.error
+
+        if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
+            raise ValueError(asst.auth_error_message(e, settings.get("api_key") or "")) from e
+        raise
     try:
         return (payload["choices"][0]["message"]["content"] or "").strip()
     except (TypeError, KeyError, IndexError) as e:
         raise ValueError("Chat API returned an unexpected response.") from e
 
 
-def _chat_stream(settings: dict, system: str, user: str):
-    """Yield content deltas from an OpenAI-compatible streaming completion."""
+def _stream_delta(payload: dict, style: str) -> str:
+    if style == "anthropic":
+        if payload.get("type") == "error":
+            err = payload.get("error")
+            detail = err.get("message") if isinstance(err, dict) else err
+            raise ValueError(str(detail or "Chat API returned an error."))
+        if payload.get("type") == "content_block_delta":
+            delta = payload.get("delta") or {}
+            if delta.get("type") == "text_delta":
+                return str(delta.get("text") or "")
+        if payload.get("type") == "content_block_start":
+            block = payload.get("content_block") or {}
+            if block.get("type") == "text":
+                return str(block.get("text") or "")
+        return ""
+    choices = payload.get("choices") or []
+    if not choices:
+        return ""
+    delta = (choices[0].get("delta") or {}).get("content")
+    if delta:
+        return str(delta)
+    # Some servers ignore stream=true and return a full message once
+    return str((choices[0].get("message") or {}).get("content") or "")
+
+
+def _chat_stream(settings: dict, system: str, user: str, history: list[dict] | None = None):
+    """Yield content deltas from OpenAI-compatible or Anthropic streaming chat."""
     import urllib.request
 
     root = asst._api_root(settings.get("base_url") or "")
-    url = urljoin(root + "/", "chat/completions")
-    body = {
-        "model": settings["model"],
-        "messages": _chat_messages(system, user),
-        "temperature": 0.2,
-        "stream": True,
-    }
-    headers = {
-        "Accept": "text/event-stream",
-        "Content-Type": "application/json",
-        "User-Agent": "StudioPortal/assistant",
-    }
-    key = settings.get("api_key") or ""
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    style = asst.api_style(settings)
+    if style == "anthropic":
+        url = urljoin(root + "/", "messages")
+        body = _anthropic_body(settings, system, user, stream=True, history=history)
+    else:
+        url = urljoin(root + "/", "chat/completions")
+        body = {
+            "model": settings["model"],
+            "messages": _chat_messages(system, user, history),
+            "temperature": 0.2,
+            "stream": True,
+        }
+    headers = asst.request_headers(settings.get("api_key") or "", style, accept="text/event-stream")
+    headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"
     )
+    yielded = False
     try:
         with urllib.request.urlopen(req, timeout=180.0) as resp:  # noqa: S310 — user-configured LLM URL
             for raw in resp:
                 line = raw.decode("utf-8", errors="replace").strip()
-                if not line:
+                if not line or line.startswith("event:"):
                     continue
                 if line.startswith("data:"):
                     line = line[5:].strip()
@@ -439,24 +514,23 @@ def _chat_stream(settings: dict, system: str, user: str):
                     continue
                 if not isinstance(payload, dict):
                     continue
-                choices = payload.get("choices") or []
-                if not choices:
-                    continue
-                delta = (choices[0].get("delta") or {}).get("content")
+                delta = _stream_delta(payload, style)
                 if delta:
+                    yielded = True
                     yield delta
-                    continue
-                # Some servers ignore stream=true and return a full message once
-                msg = (choices[0].get("message") or {}).get("content")
-                if msg:
-                    yield msg
+        if not yielded:
+            text = _chat(settings, system, user, history)
+            if text:
+                yield text
+    except ValueError:
+        raise
     except Exception as e:
         # Stream unsupported / broken mid-protocol — one-shot reply. Auth errors still raise.
         import urllib.error
 
         if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
-            raise
-        text = _chat(settings, system, user)
+            raise ValueError(asst.auth_error_message(e, settings.get("api_key") or "")) from e
+        text = _chat(settings, system, user, history)
         if text:
             yield text
 
