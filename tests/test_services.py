@@ -95,7 +95,26 @@ class WebFetchTests(unittest.TestCase):
             info = webfetch.page_info(f"http://127.0.0.1:{srv.server_port}/", allow_private=True)
         finally:
             srv.shutdown()
+            srv.server_close()
         self.assertEqual(info.get("title"), "Cool Plugin")
+
+    def test_fetch_connects_to_resolved_address(self):
+        from unittest import mock
+        from app.services import webfetch
+
+        seen = {}
+
+        def fake_connect(address, timeout):
+            seen["address"] = address
+            raise OSError("stop")
+
+        with mock.patch("app.services.webfetch.socket.getaddrinfo", return_value=[
+            (0, 0, 0, "", ("93.184.216.34", 80)),
+        ]):
+            with mock.patch("app.services.webfetch.socket.create_connection", side_effect=fake_connect):
+                with self.assertRaises(webfetch.FetchError):
+                    webfetch.fetch("http://example.com/", 1000)
+        self.assertEqual(seen.get("address"), ("93.184.216.34", 80))
 
 
 if __name__ == "__main__":

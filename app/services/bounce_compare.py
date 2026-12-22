@@ -150,23 +150,38 @@ def compare_rows(a: dict, b: dict) -> dict:
         "flags": [],
         "summary": "",
     }
-    if not out["ready"]:
-        out["summary"] = "Analyse both versions to compare measurements."
-        return out
-
     a_lufs, b_lufs = _num(a.get("lufs")), _num(b.get("lufs"))
     a_peak, b_peak = _num(a.get("peak_db")), _num(b.get("peak_db"))
     a_plr = (a_peak - a_lufs) if a_peak is not None and a_lufs is not None else None
     b_plr = (b_peak - b_lufs) if b_peak is not None and b_lufs is not None else None
+    loud_delta = _delta(b_lufs, a_lufs)
+    peak_delta = _delta(b_peak, a_peak)
+    matched_peak = None
+    if peak_delta is not None and loud_delta is not None:
+        # After turning the louder version down to the quieter one's integrated loudness.
+        matched_peak = peak_delta - loud_delta
     deltas = {
-        "lufs": _delta(b_lufs, a_lufs),
-        "peak_db": _delta(b_peak, a_peak),
+        "lufs": loud_delta,
+        "peak_db": peak_delta,
+        "matched_peak_db": matched_peak,
         "plr": _delta(b_plr, a_plr),
+        "short_term_max": _delta(_num(b.get("short_term_max")), _num(a.get("short_term_max"))),
+        "lra": _delta(_num(b.get("lra")), _num(a.get("lra"))),
         "stereo_width": _delta(_num(b.get("stereo_width")), _num(a.get("stereo_width"))),
         "stereo_corr": _delta(_num(b.get("stereo_corr")), _num(a.get("stereo_corr"))),
         "clip_count": _delta(_num(b.get("clip_count")), _num(a.get("clip_count"))),
         "bands": {},
     }
+    if not out["ready"]:
+        out["deltas"] = {
+            key: (round(val, 3) if isinstance(val, float) else val)
+            for key, val in deltas.items()
+            if key != "bands"
+        }
+        out["summary"] = _loudness_summary(deltas) or "Analyse both versions to compare measurements."
+        if loud_delta is not None and abs(loud_delta) >= _LUFS_FLAG:
+            out["flags"] = [f"loudness differs by {abs(loud_delta):.1f} LU"]
+        return out
     a_bands = _json_obj(a.get("bands_json") if "bands_json" in a else a.get("bands"))
     b_bands = _json_obj(b.get("bands_json") if "bands_json" in b else b.get("bands"))
     for key, _label in _BANDS:
@@ -214,7 +229,9 @@ def compare_rows(a: dict, b: dict) -> dict:
 
     flags = []
     if deltas["lufs"] is not None and abs(deltas["lufs"]) >= _LUFS_FLAG:
-        flags.append(f"loudness differs by {abs(deltas['lufs']):.1f} LU")
+        flags.append(f"loudness differs by {abs(deltas['lufs']):.1f} LU; match loudness before judging tone")
+    if deltas["lra"] is not None and abs(deltas["lra"]) >= 1.0:
+        flags.append(f"loudness range differs by {abs(deltas['lra']):.1f} LU")
     if deltas["peak_db"] is not None and abs(deltas["peak_db"]) >= _PEAK_FLAG:
         flags.append(f"sample peak differs by {abs(deltas['peak_db']):.1f} dB")
     if deltas["stereo_width"] is not None and abs(deltas["stereo_width"]) >= _WIDTH_FLAG:
@@ -246,11 +263,27 @@ def compare_rows(a: dict, b: dict) -> dict:
     return out
 
 
+def _loudness_summary(deltas: dict) -> str:
+    bits = []
+    if deltas.get("lufs") is not None:
+        bits.append(f"loudness {deltas['lufs']:+.1f} LU")
+    if deltas.get("lra") is not None:
+        bits.append(f"LRA {deltas['lra']:+.1f} LU")
+    if deltas.get("matched_peak_db") is not None and deltas.get("lufs") is not None and abs(deltas["lufs"]) >= 0.15:
+        bits.append(f"matched peak {deltas['matched_peak_db']:+.1f} dB")
+    if not bits:
+        return ""
+    return "B − A: " + " · ".join(bits)
+
+
 def _summary_line(cmp: dict) -> str:
     if not cmp.get("ready"):
-        return "Analyse both versions to compare measurements."
+        return _loudness_summary(cmp.get("deltas") or {}) or "Analyse both versions to compare measurements."
     deltas = cmp.get("deltas") or {}
     bits = []
+    loud = _loudness_summary(deltas)
+    if loud:
+        bits.append(loud.replace("B − A: ", ""))
     width = deltas.get("stereo_width")
     if width is not None:
         bits.append(f"width {width * 100:+.0f} pts")
@@ -284,10 +317,21 @@ def chat_lines(cmp: dict) -> list[str]:
     lines = [
         f"A/B comparison: A is {a_label}; B is {b_label}. Deltas are B minus A.",
     ]
-    if not cmp.get("ready"):
-        lines.append("Both versions need Analyse bounce before the measurements can be compared.")
-        return lines
     deltas = cmp.get("deltas") or {}
+    if not cmp.get("ready"):
+        bits = []
+        if deltas.get("lufs") is not None:
+            bits.append(f"loudness {_signed(deltas['lufs'], 1, ' LU')}")
+        if deltas.get("lra") is not None:
+            bits.append(f"loudness range {_signed(deltas['lra'], 1, ' LU')}")
+        if deltas.get("matched_peak_db") is not None:
+            bits.append(f"sample peak after matching loudness {_signed(deltas['matched_peak_db'], 1, ' dB')}")
+        if bits:
+            lines.append("Loudness deltas: " + "; ".join(bits))
+        lines.append("Both versions need Analyse bounce before spectrum, width and section measurements can be compared.")
+        if deltas.get("lufs") is not None and abs(deltas["lufs"]) >= 1.0:
+            lines.append("Loudness differs. Match loudness before judging tone. A louder file is not an improvement by itself.")
+        return lines
     bits = []
     if deltas.get("lufs") is not None:
         bits.append(f"loudness {_signed(deltas['lufs'], 1, ' LU')}")
@@ -295,6 +339,12 @@ def chat_lines(cmp: dict) -> list[str]:
         bits.append(f"sample peak {_signed(deltas['peak_db'], 1, ' dB')}")
     if deltas.get("plr") is not None:
         bits.append(f"crest/PLR {_signed(deltas['plr'], 1, ' dB')}")
+    if deltas.get("short_term_max") is not None:
+        bits.append(f"max short-term {_signed(deltas['short_term_max'], 1, ' LU')}")
+    if deltas.get("lra") is not None:
+        bits.append(f"loudness range {_signed(deltas['lra'], 1, ' LU')}")
+    if deltas.get("matched_peak_db") is not None:
+        bits.append(f"sample peak after matching loudness {_signed(deltas['matched_peak_db'], 1, ' dB')}")
     if deltas.get("stereo_width") is not None:
         bits.append(f"stereo width {_signed(deltas['stereo_width'] * 100, 1, ' points')}")
     if deltas.get("stereo_corr") is not None:
@@ -351,6 +401,8 @@ def chat_lines(cmp: dict) -> list[str]:
         "Louder, wider, brighter, or more bass is a change, not an improvement by itself. "
         "Describe what changed and where to listen. Do not declare either version better. "
         "Section level deltas compare each file’s own relative section levels, not LUFS. "
-        "Spectrum deltas compare peak-scaled tone curves."
+        "Spectrum deltas compare peak-scaled tone curves. "
+        "When loudness differs, use the loudness-matched peak and PLR for the level-matched comparison; "
+        "a louder file is not an improvement by itself."
     )
     return lines

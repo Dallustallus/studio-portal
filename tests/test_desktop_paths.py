@@ -80,3 +80,26 @@ class DesktopPathApis(AppCase):
             self.assertFalse(missing.get_json()["exists"])
         finally:
             Path(path).unlink(missing_ok=True)
+
+    def test_path_apis_refuse_lan_clients(self):
+        r = self.c.get(
+            "/api/cubase-mtime",
+            query_string={"path": "C:\\no\\such.cpr"},
+            environ_base={"REMOTE_ADDR": "192.168.0.20"},
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_bridge_reveal_allows_known_paths_only(self):
+        known = Path(self.app.instance_path) / "studio.db"
+        outsider = Path(tempfile.mkdtemp(prefix="studio-out-")) / "secret.txt"
+        outsider.write_text("nope", encoding="utf-8")
+        try:
+            with self.app.app_context():
+                from app.services.bridge_paths import allowed_open, allowed_reveal
+
+                self.assertEqual(allowed_reveal(str(known)), known.resolve())
+                self.assertIsNone(allowed_reveal(str(outsider)))
+                self.assertIsNone(allowed_open(str(outsider)))
+        finally:
+            outsider.unlink(missing_ok=True)
+            outsider.parent.rmdir()

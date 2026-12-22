@@ -820,6 +820,95 @@ class ProducerChatApi(AppCase):
         self.assertIn("Pad Lab", seen.get("user", ""))
 
 
+class CatalogueMeaning(AppCase):
+    def test_concept_phrase_matches_tag_without_the_tag_word(self):
+        bass = self.mk_plugin("Low End", "Acme")
+        verb = self.mk_plugin("Hall", "Acme")
+        self.c.put(f"/api/plugins/{bass['id']}", json={"tags": ["bass"], "description": "Bass tone"})
+        self.c.put(f"/api/plugins/{verb['id']}", json={"tags": ["reverb"], "description": "Hall"})
+        with self.app.app_context():
+            from app.services import catalogue_retrieve
+
+            hits = catalogue_retrieve.shortlist("Give the bottom more weight without mud")
+        names = [h["name"] for h in hits]
+        self.assertIn("Low End", names)
+        self.assertNotIn("Hall", names)
+
+    def test_semantic_match_when_words_differ(self):
+        body = self.mk_plugin("Bottom", "Acme")
+        other = self.mk_plugin("Click", "Acme")
+        self.c.put(
+            f"/api/plugins/{body['id']}",
+            json={"description": "Adds body to the lowest octave"},
+        )
+        self.c.put(
+            f"/api/plugins/{other['id']}",
+            json={"description": "Metronome click sample"},
+        )
+
+        def fake_embed(_settings, texts, on_progress=None):
+            out = []
+            for text in texts:
+                low = text.lower()
+                if "weight" in low or "lowest octave" in low or "body" in low:
+                    out.append([1.0, 0.0])
+                else:
+                    out.append([0.0, 1.0])
+            return out
+
+        with self.app.app_context():
+            from app.services import catalogue_retrieve
+
+            with mock.patch("app.services.manuals._embed_texts", fake_embed):
+                hits = catalogue_retrieve.shortlist(
+                    "Something for more weight",
+                    embed={"base_url": "http://127.0.0.1:9", "embedding_model": "test"},
+                )
+        names = [h["name"] for h in hits]
+        self.assertIn("Bottom", names)
+        bottom = next(h for h in hits if h["name"] == "Bottom")
+        self.assertTrue(any(src in ("meaning", "tags: bass") or "bass" in src for src in bottom["sources"]))
+
+    def test_generic_mix_word_does_not_outrank_glue(self):
+        glue = self.mk_plugin("Bus Glue", "Acme")
+        named = self.mk_plugin("Mix DRUMS", "Acme")
+        self.c.put(f"/api/plugins/{glue['id']}", json={"tags": ["dynamics"], "description": "Bus compressor for glue"})
+        self.c.put(f"/api/plugins/{named['id']}", json={"description": "Drum mix helper"})
+        with self.app.app_context():
+            from app.services import catalogue_retrieve
+
+            hits = catalogue_retrieve.shortlist("Something that glues a mix together")
+        names = [h["name"] for h in hits]
+        self.assertIn("Bus Glue", names)
+        self.assertNotIn("Mix DRUMS", names)
+
+    def test_deess_matches_compact_plugin_name(self):
+        deess = self.mk_plugin("Nectar 4 DeEsser", "iZotope")
+        vocal = self.mk_plugin("CLA Vocals", "Waves")
+        self.c.put(f"/api/plugins/{deess['id']}", json={"tags": ["vocal"], "description": "De-esser"})
+        self.c.put(f"/api/plugins/{vocal['id']}", json={"tags": ["vocal"], "description": "Vocal chain"})
+        with self.app.app_context():
+            from app.services import catalogue_retrieve
+
+            hits = catalogue_retrieve.shortlist("What could I use to de-ess a vocal?")
+        names = [h["name"] for h in hits]
+        self.assertEqual(names[0], "Nectar 4 DeEsser")
+        self.assertIn("CLA Vocals", names)
+
+    def test_deess_matches_esser_plugin_name(self):
+        esser = self.mk_plugin("Re-Esser", "Acme")
+        vocal = self.mk_plugin("CLA Vocals", "Waves")
+        self.c.put(f"/api/plugins/{esser['id']}", json={"description": "Sibilance control"})
+        self.c.put(f"/api/plugins/{vocal['id']}", json={"tags": ["vocal"], "description": "Vocal chain"})
+        with self.app.app_context():
+            from app.services import catalogue_retrieve
+
+            hits = catalogue_retrieve.shortlist("What could I use to de-ess a vocal?")
+        names = [h["name"] for h in hits]
+        self.assertIn("Re-Esser", names)
+        self.assertLess(names.index("Re-Esser"), names.index("CLA Vocals"))
+
+
 class ChatHistoryClean(unittest.TestCase):
     def test_drops_oldest_when_over_budget(self):
         from app.services import producer_chat as pc

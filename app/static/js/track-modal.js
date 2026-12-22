@@ -275,13 +275,21 @@
       if (iso) el.value = iso;
       if (fromDisk) { el.readOnly = true; $(".cubase-hint").innerHTML = `<span class="ok-text">Last saved is read from the file on disk</span>`; }
     };
+    const fillEmptyBpm = (bpm) => {
+      const el = field("bpm");
+      if (!el || !bpm || String(el.value || "").trim()) return false;
+      el.value = bpm;
+      return true;
+    };
     const refreshCubaseDate = async () => {
       const p = field("cubase_path").value.trim();
       if (!p) return toast("No file path set", true);
       const r = await api("GET", `/api/cubase-mtime?path=${encodeURIComponent(p)}`);
       if (!r.exists) return toast("File not found at that path", true);
       setCubaseDate(r.modified, true);
-      toast(`Last saved ${new Date(r.modified + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`);
+      const filled = fillEmptyBpm(r.bpm);
+      const when = new Date(r.modified + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      toast(filled ? `Last saved ${when}. BPM ${r.bpm} from the Cubase project` : `Last saved ${when}`);
     };
     $("#cbPick").addEventListener("click", () => {
       const d = Studio.desktopApi();
@@ -290,7 +298,10 @@
         if (!r) return;
         field("cubase_path").value = r.path;
         setCubaseDate(r.modified, true);
-        toast("Path set; the saved date is read from the file");
+        api("GET", `/api/cubase-mtime?path=${encodeURIComponent(r.path)}`).then((info) => {
+          const filled = info && info.exists && fillEmptyBpm(info.bpm);
+          toast(filled ? `Path set. BPM ${info.bpm} from the Cubase project` : "Path set; the saved date is read from the file");
+        }).catch(() => toast("Path set; the saved date is read from the file"));
       });
     });
     $("#cbRefresh").addEventListener("click", () => { refreshCubaseDate(); });

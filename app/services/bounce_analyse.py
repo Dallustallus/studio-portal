@@ -34,6 +34,13 @@ _CLIP_LEVEL = 0.999
 _SHORT_SECTION_S = 12.0
 _MAX_SECTIONS = 12
 _TARGET_SECTIONS = 8
+MAX_SECONDS = 20 * 60
+MAX_BYTES = 800 * 1024 * 1024
+_MAX_JOBS = 1
+_job_lock = threading.Lock()
+_job_queue: list[tuple[object, int]] = []
+_job_running = 0
+_job_ids: set[int] = set()
 
 # Krumhansl-Kessler key profiles (major / minor), C-rooted
 _MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
@@ -52,8 +59,64 @@ def librosa_available() -> bool:
         return False
 
 
+def recover_interrupted() -> None:
+    """Pending jobs die with the process. Mark them so the Audio tab does not poll forever."""
+    db = get_db()
+    db.execute(
+        "UPDATE track_audio SET bounce_status='error', bounce_error=?, bounce_progress='', bounce_pct=0 "
+        "WHERE bounce_status='pending'",
+        ("Analyse was interrupted. Start it again.",),
+    )
+    db.commit()
+
+
+def _probe_audio(path: Path) -> tuple[float | None, int]:
+    size = path.stat().st_size
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(path))
+        frames = int(info.frames or 0)
+        rate = int(info.samplerate or 0)
+        if frames > 0 and rate > 0:
+            return frames / float(rate), size
+    except Exception:
+        pass
+    return None, size
+
+
+def check_analysable(path: Path) -> None:
+    duration, size = _probe_audio(path)
+    if size > MAX_BYTES:
+        raise ValueError("That audio file is too large to analyse.")
+    if duration is not None and duration > MAX_SECONDS:
+        raise ValueError(
+            f"That audio file is longer than {MAX_SECONDS // 60} minutes, so it was not analysed."
+        )
+
+
 def schedule_analyse(app, version_id: int) -> None:
-    def run():
+    with _job_lock:
+        if version_id in _job_ids:
+            return
+        _job_ids.add(version_id)
+        _job_queue.append((app, version_id))
+        _pump_jobs()
+
+
+def _pump_jobs() -> None:
+    global _job_running
+    while _job_running < _MAX_JOBS and _job_queue:
+        app, version_id = _job_queue.pop(0)
+        _job_running += 1
+        threading.Thread(
+            target=_run_job, args=(app, version_id), name=f"bounce-analyse-{version_id}", daemon=True
+        ).start()
+
+
+def _run_job(app, version_id: int) -> None:
+    global _job_running
+    try:
         with app.app_context():
             try:
                 analyse_version(version_id)
@@ -65,8 +128,11 @@ def schedule_analyse(app, version_id: int) -> None:
                     (str(e)[:500], version_id),
                 )
                 db.commit()
-
-    threading.Thread(target=run, name=f"bounce-analyse-{version_id}", daemon=True).start()
+    finally:
+        with _job_lock:
+            _job_running = max(0, _job_running - 1)
+            _job_ids.discard(version_id)
+            _pump_jobs()
 
 
 def start_analyse(version_id: int) -> dict:
@@ -78,9 +144,14 @@ def start_analyse(version_id: int) -> dict:
     row = one("SELECT * FROM track_audio WHERE id = ?", (version_id,))
     if not row:
         raise LookupError("Audio version not found.")
-    path = Path(current_app.config["UPLOAD_DIR"]) / "tracks" / row["filename"]
-    if not path.is_file():
+    from .audio_store import playback_path
+
+    path = playback_path(row)
+    if not path:
         raise ValueError("Audio file missing on disk.")
+    if (row.get("bounce_status") or "") == "pending":
+        return row
+    check_analysable(path)
 
     db = get_db()
     db.execute(
@@ -97,9 +168,12 @@ def analyse_version(version_id: int) -> None:
     row = one("SELECT * FROM track_audio WHERE id = ?", (version_id,))
     if not row:
         return
-    path = Path(current_app.config["UPLOAD_DIR"]) / "tracks" / row["filename"]
-    if not path.is_file():
+    from .audio_store import playback_path
+
+    path = playback_path(row)
+    if not path:
         raise ValueError("Audio file missing on disk.")
+    check_analysable(path)
 
     def on_prog(pct: int, label: str) -> None:
         _set_progress(version_id, pct, label)

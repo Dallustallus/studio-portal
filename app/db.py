@@ -125,6 +125,11 @@ _MIGRATIONS = [
     ("track_audio", "clip_pct", "REAL"),
     ("track_audio", "curve_json", "TEXT NOT NULL DEFAULT ''"),
     ("track_audio", "sections_json", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "source_path", "TEXT NOT NULL DEFAULT ''"),
+    ("track_audio", "source_mtime", "REAL NOT NULL DEFAULT 0"),
+    ("track_audio", "source_size", "INTEGER NOT NULL DEFAULT 0"),
+    ("track_audio", "short_term_max", "REAL"),
+    ("track_audio", "lra", "REAL"),
 ]
 
 

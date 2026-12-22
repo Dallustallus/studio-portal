@@ -8,7 +8,7 @@
    Verify it any time at /static/selftest/loudness.html (EBU Tech 3341 test signals). */
 window.Loudness = (() => {
   /* Bump this whenever the measurement changes, so stored results get re-measured. */
-  const VERSION = 2;
+  const VERSION = 3;
 
   function kCoefficients(fs) {
     // stage 1: high shelf (head-related), stage 2: RLB high-pass
@@ -66,8 +66,29 @@ window.Loudness = (() => {
 
   const pause = () => new Promise((r) => setTimeout(r, 0));
 
+  const loudOf = (v) => -0.691 + 10 * Math.log10(v);
+  const meanOf = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+
+  function percentile(sorted, p) {
+    if (!sorted.length) return null;
+    const idx = (sorted.length - 1) * p;
+    const lo = Math.floor(idx), hi = Math.ceil(idx);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+  }
+
+  /* EBU Tech 3342 loudness range from short-term values (3 s, 100 ms hop). */
+  function loudnessRange(shortTerm) {
+    const abs = shortTerm.filter((v) => v > -70);
+    if (abs.length < 2) return null;
+    const power = abs.map((v) => 10 ** ((v + 0.691) / 10));
+    const rel = loudOf(meanOf(power)) - 20;
+    const kept = abs.filter((v) => v > rel).sort((a, b) => a - b);
+    if (kept.length < 2) return null;
+    return percentile(kept, 0.95) - percentile(kept, 0.10);
+  }
+
   /* channels: array of Float32Array | Float64Array. Resolves to
-     { lufs (number | null when silent / shorter than one block), blocks, gated } */
+     { lufs, shortTermMax, lra, blocks, gated }. Loudness values are null when the file is too short or silent. */
   async function measure(channels, fs) {
     const chunk = Math.round(fs * 0.1);                 // 100 ms hop; a block is 4 chunks = 400 ms
     const weights = channelWeights(channels.length);
@@ -79,18 +100,36 @@ window.Loudness = (() => {
       for (let j = 0; j < e.length; j++) sums[j] += weights[c] * e[j];
       await pause();                                    // keep the page responsive on long files
     }
-    if (!sums || sums.length < 4) return { lufs: null, blocks: 0, gated: 0 };
+    const empty = { lufs: null, shortTermMax: null, lra: null, blocks: 0, gated: 0 };
+    if (!sums || sums.length < 4) return empty;
 
     const z = [];
     for (let j = 0; j + 4 <= sums.length; j++) z.push((sums[j] + sums[j + 1] + sums[j + 2] + sums[j + 3]) / (4 * chunk));
-    const loud = (v) => -0.691 + 10 * Math.log10(v);
-    const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
-    const abs = z.filter((v) => v > 0 && loud(v) > -70);
-    if (!abs.length) return { lufs: null, blocks: z.length, gated: 0 };
-    const rel = loud(mean(abs)) - 10;
-    const kept = abs.filter((v) => loud(v) > rel);
-    return { lufs: kept.length ? loud(mean(kept)) : null, blocks: z.length, gated: kept.length };
+    const abs = z.filter((v) => v > 0 && loudOf(v) > -70);
+    if (!abs.length) return { ...empty, blocks: z.length };
+    const rel = loudOf(meanOf(abs)) - 10;
+    const kept = abs.filter((v) => loudOf(v) > rel);
+    const lufs = kept.length ? loudOf(meanOf(kept)) : null;
+
+    const stWin = 30;                                   // 3 s short-term window
+    const shortTerm = [];
+    if (sums.length >= stWin) {
+      for (let j = 0; j + stWin <= sums.length; j++) {
+        let acc = 0;
+        for (let k = 0; k < stWin; k++) acc += sums[j + k];
+        const power = acc / (stWin * chunk);
+        if (power > 0) shortTerm.push(loudOf(power));
+      }
+    }
+    const shortTermMax = shortTerm.length ? Math.max(...shortTerm) : null;
+    return {
+      lufs,
+      shortTermMax,
+      lra: loudnessRange(shortTerm),
+      blocks: z.length,
+      gated: kept.length,
+    };
   }
 
-  return { VERSION, kCoefficients, channelWeights, measure };
+  return { VERSION, kCoefficients, channelWeights, measure, loudnessRange };
 })();

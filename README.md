@@ -30,13 +30,13 @@ The track editor is tabbed:
 
 | Tab | What's in it |
 |-----|--------------|
-| **Details** | Title, artist, project, stage, BPM, key, genre, due date, notes, and the **Cubase project** link (file path + "last saved" date). Genre is a dropdown, with Other for a custom name. |
-| **Audio** | Several **versions** per track ("Mix v1", "Mix v2", "Master"). Waveform with click-to-seek, drag-to-**loop**, **timestamped comments** ("snare too loud at 1:24", tick off when fixed), **A/B compare** two versions in sync with optional loudness matching, and a measured B−A comparison when both have been analysed, and a loudness readout (integrated LUFS to ITU-R BS.1770-4, sample peak, length). Optional **Analyse bounce** (3- and 7-band spectrum, stereo width and correlation, clip count, estimated BPM/key, timed sections, and a compact spectrum on each section — `pip install -r requirements-analyse.txt`). Re-run it on older versions to fill the extra stats, including the spectrum curve and section spectra. The Audio tab keeps the loudness line visible; **More** opens bounce stats, the section list and the spectrum curve, and A/B overlays both versions. Click a section to seek. Space plays and pauses; `A` / `B` flip between compared versions. **Ask** opens Producer chat with this track and the version you are viewing, or with both versions when A/B is on. |
+| **Details** | Title, artist, project, stage, BPM, key, genre, due date, notes, and the **Cubase project** link (file path + "last saved" date). Genre is a dropdown, with Other for a custom name. If BPM is empty and the `.cpr` is readable, the project tempo is filled in. An existing BPM or key is left alone. |
+| **Audio** | Several **versions** per track ("Mix v1", "Mix v2", "Master"). In the desktop app, **drop** or **browse** links the original bounce on disk so the WAV is not duplicated. **Freeze** copies a linked version into the portal, and turning Freeze off removes that copy if the original is still there. A version that was copied earlier shows **Link original**; choose the bounce on disk, then Freeze can be turned off. Browser upload copies the file. Waveform with click-to-seek, drag-to-**loop**, **timestamped comments** ("snare too loud at 1:24", tick off when fixed), **A/B compare** two versions in sync with optional loudness matching, and a measured B−A comparison when both have been analysed, and a loudness readout (integrated LUFS to ITU-R BS.1770-4, sample peak, length). Optional **Analyse bounce** (3- and 7-band spectrum, stereo width and correlation, clip count, estimated BPM/key, timed sections, and a compact spectrum on each section — `pip install -r requirements-analyse.txt`). One analysis runs at a time. Files longer than 20 minutes are refused. Re-run it on older versions to fill the extra stats, including the spectrum curve and section spectra. The Audio tab keeps the loudness line visible; **More** opens bounce stats, the section list and the spectrum curve, and A/B overlays both versions. Click a section to seek. Space plays and pauses; `A` / `B` flip between compared versions. **Ask** opens Producer chat with this track and the version you are viewing, or with both versions when A/B is on. |
 | **Checklist** | To-dos with progress, plus **templates** (Recording, Mix, Master, Artwork, Metadata & release). Apply one in a click, or save the current list as a new template. |
 | **Credits** | Name, role and **split %** per person (with a running total), **ISRC** with format checking, and "copy credits as text". |
 | **Time** | **Start/stop timer** (keeps running if you close the window or reload; shown live in the top bar on every page), manual time entries, per-track totals. |
 
-Cards show audio versions, open comments, logged time, a running-timer dot and how long ago the Cubase project was saved.
+Cards show audio versions, open comments, logged time, a running-timer dot and how long ago the Cubase project was saved. Linked `.cpr` files are checked in the background, so the last-saved date updates after Cubase saves.
 
 ### Plug-in Catalogue
 - Import Cubase's **Plug-in report.txt** (Settings → Plug-in catalogue). The report entries become ~900 unique plug-ins (907 here): VST2/VST3 duplicates and Waves Mono/Stereo variants are merged.
@@ -62,14 +62,14 @@ Cards show audio versions, open comments, logged time, a running-timer dot and h
 - **Keyboard shortcuts**: press `?` for the list. `g` then `h/p/c/l/r/a/s` jumps to Home / Projects / Catalogue / Collections / Reports / Activity / Settings; `n` starts a new track, plug-in or collection on the page you are on; `/` filters the board or catalogue.
 - **Undo for deletes**: deleting a track, project, plug-in, collection, audio version, preset, time entry or checklist template shows an **Undo** toast (or `Ctrl+Z`). Deleted items, including their audio files and images, are kept in a recycle bin for **14 days** (*Settings → Backup & export → Recently deleted*) where they can be restored or removed for good.
 - **Activity log**: *Activity* in the side menu shows what changed and when (tracks created / moved between stages / deleted, audio uploaded, time logged, plug-ins added or marked failed, imports, backups, restores), grouped by day and filterable. Kept for a year.
-- **Automatic backups**: a background thread inside the app makes a full backup on a schedule (default: every day at 03:00, keep the last 7). If the app was off at the scheduled time it catches up on the next start. Choose daily / weekly, the hour, how many to keep and an optional folder (another drive, a synced folder). *Back up now* is there too. A backup is currently about as large as your audio, so mind the disk space.
+- **Automatic backups**: a background thread inside the app makes a full backup on a schedule (default: every day at 03:00, keep the last 7). If the app was off at the scheduled time it catches up on the next start. Choose daily / weekly, the hour, how many to keep and an optional folder (another drive, a synced folder). *Back up now* is there too. A backup includes portal copies of audio, so frozen or dropped versions still add to its size. Linked originals stay in their own folders and are not inside the zip.
 - **Export**: plug-ins, tracks or everything as CSV / JSON (serial numbers are never exported), and a **printable plug-in catalogue** (by vendor, by function, a single collection; optional notes) that you can print or save as PDF from the browser.
 
 ### Settings
 - **Appearance**: six theme presets (Session Flow, Midnight Blue, Graphite, Studio Amber, Forest, Daylight), per-colour overrides, corner radius, text size and density, with live preview. Everything is a CSS variable, so the UI can be re-themed without editing CSS.
 - **Project stages**: add, rename, recolour, drag to reorder, delete.
 - **Checklist templates**: edit the reusable checklists (one item per line).
-- **Plug-in catalogue**: import a Cubase report (with a preview of the changes), rebuild auto-tags.
+- **Plug-in catalogue**: import a Cubase report (with a preview of the changes), rebuild auto-tags. After a path-based import, **Re-import last report** previews that same file again. Nothing is applied until you confirm.
 - **Network**: who can open the portal. Default is this PC only; optional LAN bind so a phone on the same network can use it (no login).
 - **Backup & export**: automatic backups, recently deleted items, export, manual download / restore of a zip of the database plus all uploaded images and audio.
 
@@ -98,7 +98,7 @@ python desktop.py            # or pythonw desktop.py for no console window
 ```
 
 Same app and data in a native WebView2 window (port 5056, localhost only). In this mode you get native file/folder
-dialogs for Cubase `.cpr` paths, Cubase plug-in reports, backup folders and screenshot folders, plus **Open in Cubase**
+dialogs for Cubase `.cpr` paths, audio versions, Cubase plug-in reports, backup folders and screenshot folders, plus **Open in Cubase**
 and **Show in Explorer**. Window size and position are remembered between launches. Closing the window hides it to the
 **system tray** (Quit from the tray menu exits). The tray menu can also open the UI in a browser and toggle
 **Start with Windows**. A second launch is refused so the backup scheduler only runs once. Data folder: `./instance` if
@@ -107,7 +107,7 @@ it exists, else `%APPDATA%\StudioPortal` (`STUDIO_INSTANCE` overrides). On first
 
 ### Producer assistant (optional)
 
-Settings → Assistant can keep several chat servers: a local LLM (e.g. Unsloth) and/or a cloud API (OpenAI, Anthropic, OpenRouter, Groq, or any custom `/v1` URL). Anthropic uses Claude’s native Messages API. Unsloth needs an API key from its Settings → API page (`sk-unsloth-…`); cloud servers need their own key. Add a server, Save, then Test. Manuals stay indexed on the embeddings server you choose, so switching chat models does not re-index. Producer chat has a model picker: each server opens a submenu of that server’s models. A cloud chat sends the question and retrieved context to that provider. Plug-in drawers can **attach PDF manuals** and **Ask this plug-in** (answers with page citations). **Producer chat** can optionally search the public web (off until you tick it in Settings → Assistant); fetches stay on public addresses only, keeps pages that match the question, and answers cite the pages they used. Pick a track with the **Track context** field in the chat toolbar, or use **Ask** on the Audio tab. Catalogue questions shortlist plug-ins you own from tags, descriptions, notes, favourites and usage, then prefer manuals for those candidates. Follow-up questions use the current conversation; **New chat** clears it. Needs:
+Settings → Assistant can keep several chat servers: a local LLM (e.g. Unsloth) and/or a cloud API (OpenAI, Anthropic, OpenRouter, Groq, or any custom `/v1` URL). Anthropic uses Claude’s native Messages API. Unsloth needs an API key from its Settings → API page (`sk-unsloth-…`); cloud servers need their own key. Add a server, Save, then Test. Manuals stay indexed on the embeddings server you choose, so switching chat models does not re-index. Producer chat has a model picker: each server opens a submenu of that server’s models. A cloud chat sends the question and retrieved context to that provider. Plug-in drawers can **attach PDF manuals** and **Ask this plug-in** (answers with page citations). **Producer chat** can optionally search the public web (off until you tick it in Settings → Assistant); fetches stay on public addresses only, keeps pages that match the question, and answers cite the pages they used. Pick a track with the **Track context** field in the chat toolbar, or use **Ask** on the Audio tab. Catalogue questions shortlist plug-ins you own from tags, descriptions, notes, favourites, usage and meaning, then prefer manuals for those candidates. Follow-up questions use the current conversation; **New chat** clears it. Needs:
 
 ```
 pip install -r requirements-assistant.txt
@@ -263,7 +263,7 @@ Environment variables (all optional):
 | `PORT` | `5055` | Port. (5000 is used by `webftp` on this machine.) |
 | `FLASK_DEBUG` | `1` via `run.py`, `0` in the service | Debug mode / auto-reload. |
 | `STUDIO_INSTANCE` | `<project>/instance` | Folder holding the database and uploads. |
-| `SECRET_KEY` | `dev-change-me` | Flask secret key. Set a real value if you ever add logins or sessions. |
+| `SECRET_KEY` | generated in the data folder | Flask secret key. If unset, a random key is stored as `secret_key` in the data folder. |
 | `STUDIO_NO_SCHEDULER` | unset | Set to `1` to stop the background backup thread (used by the tests). |
 
 ---
@@ -277,7 +277,7 @@ instance/
 ├── studio.db              # SQLite: projects, tracks, stages, plug-ins, settings
 ├── uploads/
 │   ├── plugins/           # plug-in screenshots
-│   ├── tracks/            # audio versions
+│   ├── tracks/            # frozen or dropped audio copies; linked versions stay in their original folders
 │   └── covers/            # project artwork
 ├── trash/                 # recycle bin: files of recently deleted items (14 days)
 └── backups/
@@ -357,7 +357,7 @@ All JSON, no auth.
 | Stages | `GET/POST /api/stages`, `PUT/DELETE /api/stages/<id>`, `POST /api/stages/reorder` |
 | Projects | `POST /api/projects`, `PUT/DELETE /api/projects/<id>`, `POST/DELETE /api/projects/<id>/cover` |
 | Tracks | `GET/PUT/DELETE /api/tracks/<id>`, `POST /api/tracks`, `POST /api/tracks/reorder` |
-| Audio versions | `POST /api/tracks/<id>/versions`, `PUT/DELETE /api/versions/<id>` (files served from `/media/tracks/...`) |
+| Audio versions | `POST /api/tracks/<id>/versions` (copy), `POST /api/tracks/<id>/versions/from-paths` (link), `PUT /api/versions/<id>/link`, `PUT /api/versions/<id>/freeze`, `PUT/DELETE /api/versions/<id>` (played from `/media/versions/<id>`) |
 | Comments | `POST /api/tracks/<id>/comments`, `PUT/DELETE /api/comments/<id>` |
 | Time tracking | `GET /api/timer`, `POST /api/tracks/<id>/timer/start`, `POST /api/timer/stop`, `POST /api/tracks/<id>/time`, `DELETE /api/time/<id>` |
 | Checklist templates | `GET/POST /api/templates`, `PUT/DELETE /api/templates/<id>` |
@@ -429,7 +429,7 @@ Uploads are restricted to image / audio file types and stored under random file 
 Standard library only (no extra packages). Each test uses its own temporary instance folder, so your data is never touched. They cover the Cubase parser and import diff, backup / restore, undo, the activity log, schedule maths, search, export, image matching and the web-fetch safety rules. The loudness meter is verified separately in the browser: open `/static/selftest/loudness.html` (it checks the filter coefficients against the BS.1770-4 tables and the EBU Tech 3341 test cases).
 
 ### Loudness
-Integrated loudness follows ITU-R BS.1770-4: K-weighting (shelf + high-pass, 64-bit), 400 ms blocks with 75 % overlap, absolute gate −70 LUFS, relative gate −10 LU, whole file. Mono is a single channel (it reads about 3 LU lower than the same signal on both speakers), surround weights follow the standard. True-peak is **not** measured; the peak shown is the sample peak.
+Integrated loudness follows ITU-R BS.1770-4: K-weighting (shelf + high-pass, 64-bit), 400 ms blocks with 75 % overlap, absolute gate −70 LUFS, relative gate −10 LU, whole file. The same pass also stores the loudest 3-second short-term loudness and loudness range (LRA, EBU Tech 3342). Mono is a single channel (it reads about 3 LU lower than the same signal on both speakers), surround weights follow the standard. True-peak is **not** measured; the peak shown is the sample peak. A/B comparison keeps the raw loudness difference and also shows the sample-peak difference after matching loudness.
 
 ## Desktop direction
 

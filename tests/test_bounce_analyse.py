@@ -70,6 +70,7 @@ class BounceCompare(unittest.TestCase):
         cmp = compare_rows(a, b)
         self.assertTrue(cmp["ready"])
         self.assertAlmostEqual(cmp["deltas"]["lufs"], 9.0, delta=0.05)
+        self.assertAlmostEqual(cmp["deltas"]["matched_peak_db"], -4.7, delta=0.05)
         self.assertAlmostEqual(cmp["deltas"]["stereo_width"], 0.05, delta=0.001)
         self.assertAlmostEqual(cmp["deltas"]["bands"]["presence"], 2.0, delta=0.05)
         self.assertAlmostEqual(cmp["spectrum"]["largest_db"], -4.0, delta=0.05)
@@ -91,7 +92,8 @@ class BounceCompare(unittest.TestCase):
             {"id": 2, "label": "B", "bounce_status": "", "lufs": -12},
         )
         self.assertFalse(cmp["ready"])
-        self.assertIn("Analyse both versions", cmp["summary"])
+        self.assertAlmostEqual(cmp["deltas"]["lufs"], 2.0, delta=0.05)
+        self.assertIn("loudness +2.0 LU", cmp["summary"])
 
 
 class BounceAnalyseApi(AppCase):
@@ -175,6 +177,28 @@ class BounceAnalyseApi(AppCase):
         self.assertEqual(body["bounce_pct"], 0)
         self.assertTrue(body.get("bounce_progress"))
 
+    def test_refuses_very_long_file(self):
+        _tid, vid = self._track_with_wav()
+        with mock.patch("app.services.bounce_analyse.librosa_available", return_value=True):
+            with mock.patch("app.services.bounce_analyse.MAX_SECONDS", 0.1):
+                r = self.c.post(f"/api/versions/{vid}/analyse")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("longer than", r.get_json()["error"])
+
+    def test_recover_interrupted_pending(self):
+        _tid, vid = self._track_with_wav()
+        with self.app.app_context():
+            from app.db import get_db
+            from app.services.bounce_analyse import recover_interrupted
+
+            db = get_db()
+            db.execute("UPDATE track_audio SET bounce_status='pending' WHERE id=?", (vid,))
+            db.commit()
+            recover_interrupted()
+        body = self.c.get(f"/api/versions/{vid}").get_json()
+        self.assertEqual(body["bounce_status"], "error")
+        self.assertIn("interrupted", body["bounce_error"])
+
     def test_lite_get_keeps_analysed(self):
         _tid, vid = self._track_with_wav()
         with self.app.app_context():
@@ -182,7 +206,7 @@ class BounceAnalyseApi(AppCase):
 
             db = get_db()
             db.execute(
-                "UPDATE track_audio SET duration=1, lufs=-14, peak_db=-1, peaks=?, analysis_ver=2 WHERE id=?",
+                "UPDATE track_audio SET duration=1, lufs=-14, peak_db=-1, peaks=?, analysis_ver=3 WHERE id=?",
                 ("[0.1,0.2]", vid),
             )
             db.commit()

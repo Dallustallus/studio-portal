@@ -71,6 +71,61 @@ class StudioManualsApi(AppCase):
         self.assertEqual(body["citations"][0]["plugin"], "Mastering")
         self.assertTrue(body["had_manuals"])
 
+    def test_lexical_rank_beats_equal_embeddings(self):
+        from app.services.manuals import rank_chunks
+
+        chunks = [
+            {
+                "page": 62,
+                "text": "When professional-standard mixes are involved, handing the files to the mastering engineer is enough.",
+                "embedding": json.dumps([1.0, 0.0, 0.0]),
+                "manual_name": "Art.pdf",
+            },
+            {
+                "page": 38,
+                "text": "True peak is higher than sample peak because intersample peaks appear between samples.",
+                "embedding": json.dumps([1.0, 0.0, 0.0]),
+                "manual_name": "Ozone.pdf",
+            },
+        ]
+        top = rank_chunks(
+            "What is the difference between true peak and sample peak when mastering?",
+            [1.0, 0.0, 0.0],
+            chunks,
+            limit=2,
+            floor=0.08,
+        )
+        self.assertEqual(top[0]["page"], 38)
+        self.assertIn("True peak", top[0]["text"])
+
+    def test_named_plugin_control_beats_intro_page(self):
+        from app.services.manuals import rank_chunks
+
+        chunks = [
+            {
+                "page": 7,
+                "text": "ELEFLOW listens to your track. A separate control path tells the effect how its sound should change.",
+                "embedding": json.dumps([0.9, 0.1, 0.0]),
+                "manual_name": "ELEFLOW_User_Manual.pdf",
+                "plugin_name": "ELEFLOW",
+            },
+            {
+                "page": 36,
+                "text": "ELEFLOW / 1.0.0 EFFECTS\nFilter and resonance\nLow-pass keeps the low end and high-pass keeps the upper range.",
+                "embedding": json.dumps([0.4, 0.6, 0.0]),
+                "manual_name": "ELEFLOW_User_Manual.pdf",
+                "plugin_name": "ELEFLOW",
+            },
+        ]
+        top = rank_chunks(
+            "What does the ELEFLOW filter do?",
+            [1.0, 0.0, 0.0],
+            chunks,
+            limit=2,
+            floor=0.05,
+        )
+        self.assertEqual(top[0]["page"], 36)
+
     def test_delete(self):
         with self.app.app_context():
             from pathlib import Path

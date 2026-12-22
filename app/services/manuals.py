@@ -27,6 +27,14 @@ CHUNK_CHARS = 1100
 CHUNK_OVERLAP = 150
 TOP_K = 6
 MAX_PDF_BYTES = 80 * 1024 * 1024
+_RAG_STOP = {
+    "the", "and", "for", "with", "from", "that", "this", "have", "has", "had", "which",
+    "what", "who", "whom", "whose", "where", "when", "how", "can", "could", "would",
+    "should", "does", "did", "doing", "into", "onto", "about", "than", "then", "them",
+    "they", "their", "there", "been", "being", "are", "was", "were", "will", "just",
+    "also", "using", "use", "used", "make", "made", "need", "want", "like", "difference",
+    "between", "configure", "configured",
+}
 
 
 def manuals_dir() -> Path:
@@ -247,15 +255,7 @@ def ask_plugin(plugin_id: int, question: str) -> dict:
         raise ValueError("Manuals have no searchable text yet.")
 
     q_emb = _embed_texts(embed, [q])[0]
-    scored = []
-    for ch in chunks:
-        try:
-            emb = json.loads(ch["embedding"] or "[]")
-        except json.JSONDecodeError:
-            continue
-        scored.append((_cosine(q_emb, emb), ch))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    top = [ch for score, ch in scored[:TOP_K] if score > 0.05]
+    top = rank_chunks(q, q_emb, chunks, limit=TOP_K, floor=0.05)
     if not top:
         return {
             "answer": (
@@ -533,6 +533,169 @@ def _chat_stream(settings: dict, system: str, user: str, history: list[dict] | N
         text = _chat(settings, system, user, history)
         if text:
             yield text
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def rag_tokens(question: str) -> list[str]:
+    found = re.findall(r"[A-Za-z0-9][A-Za-z0-9+./-]{1,}", question or "")
+    out = []
+    for tok in found:
+        low = tok.lower()
+        if low in _RAG_STOP:
+            continue
+        if len(low) < 3 and low not in {"eq"}:
+            continue
+        if low not in out:
+            out.append(low)
+    return out[:16]
+
+
+def _label_match(tok: str, labels: tuple[str, ...]) -> bool:
+    compact = _compact(tok)
+    for lab in labels:
+        if not lab:
+            continue
+        if tok in lab.lower() or (len(compact) >= 4 and compact in _compact(lab)):
+            return True
+    return False
+
+
+def _text_compacts(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    found = set(words)
+    for left, right in zip(words, words[1:]):
+        found.add(left + right)
+    return found
+
+
+def _token_forms(tok: str) -> set[str]:
+    compact = _compact(tok)
+    forms = {tok.lower(), compact}
+    if compact in {"deess", "deesser"}:
+        forms.update({"deess", "deesser", "de-esser", "de-ess"})
+    return {form for form in forms if form}
+
+
+def _token_in_text(tok: str, text: str) -> bool:
+    blob = (text or "").lower()
+    compacts = _text_compacts(blob)
+    for form in _token_forms(tok):
+        if re.search(r"\b" + re.escape(form) + r"\b", blob):
+            return True
+        compact = _compact(form)
+        if len(compact) >= 5 and compact in compacts:
+            return True
+    return False
+
+
+def content_tokens(question: str, *labels: str) -> list[str]:
+    labs = tuple(part for part in labels if part)
+    return [tok for tok in rag_tokens(question) if not _label_match(tok, labs)]
+
+
+def lexical_score(question: str, text: str, *labels: str) -> float:
+    """Boost chunks that share distinctive words or phrases with the question."""
+    blob = (text or "").lower()
+    tokens = content_tokens(question, *labels)
+    score = 0.0
+    found = 0
+    for tok in tokens:
+        if _token_in_text(tok, blob):
+            score += 1.2 if len(_compact(tok)) >= 5 else 0.5
+            found += 1
+    for i in range(len(tokens) - 1):
+        phrase = f"{tokens[i]} {tokens[i + 1]}"
+        hyphen = f"{tokens[i]}-{tokens[i + 1]}"
+        if phrase in blob or hyphen in blob:
+            score += 1.5
+    if "subject index" in blob:
+        score *= 0.15
+    return score
+
+
+def lexical_coverage(question: str, text: str, *labels: str) -> float:
+    tokens = content_tokens(question, *labels)
+    if not tokens:
+        return 0.0
+    found = sum(1 for tok in tokens if _token_in_text(tok, text or ""))
+    coverage = found / len(tokens)
+    if "subject index" in (text or "").lower():
+        coverage *= 0.15
+    return coverage
+
+
+def phrase_hits(question: str, text: str, *labels: str) -> int:
+    tokens = content_tokens(question, *labels)
+    blob = (text or "").lower()
+    compacts = _text_compacts(text or "")
+    hits = 0
+    for left, right in zip(tokens, tokens[1:]):
+        joined = _compact(left) + _compact(right)
+        if f"{left} {right}" in blob or f"{left}-{right}" in blob or (len(joined) >= 6 and joined in compacts):
+            hits += 1
+    return hits
+
+
+def rank_chunks(
+    question: str,
+    q_emb: list[float],
+    chunks: list[dict],
+    *,
+    prefer_ids: set[int] | None = None,
+    limit: int = 8,
+    floor: float = 0.08,
+) -> list[dict]:
+    """Hybrid rank: embedding similarity plus distinctive word overlap."""
+    prefer = prefer_ids or set()
+    qlow = (question or "").lower()
+    mentioned = {
+        (ch.get("plugin_name") or "").strip().lower()
+        for ch in chunks
+        if (ch.get("plugin_name") or "").strip() and (ch.get("plugin_name") or "").strip().lower() in qlow
+    }
+    scored = []
+    for ch in chunks:
+        try:
+            emb = json.loads(ch.get("embedding") or "[]")
+        except json.JSONDecodeError:
+            emb = []
+        cosine = _cosine(q_emb, emb) if emb else 0.0
+        labels = (
+            ch.get("manual_name") or "",
+            ch.get("plugin_name") or "",
+            ch.get("plugin_vendor") or "",
+        )
+        text = ch.get("text") or ""
+        lex = lexical_score(question, text, *labels)
+        coverage = lexical_coverage(question, text, *labels)
+        phrases = phrase_hits(question, text, *labels)
+        boost = 0.06 if prefer and ch.get("plugin_id") in prefer else 0.0
+        pname = (ch.get("plugin_name") or "").strip().lower()
+        if pname and pname in qlow:
+            boost += 0.04
+        title = " ".join(ln.strip() for ln in text.splitlines() if ln.strip())[:180]
+        if any(_token_in_text(tok, title) for tok in content_tokens(question, *labels)):
+            boost += 0.18
+        fused = cosine + boost + 0.02 * lex + 0.06 * coverage + 0.16 * phrases
+        if mentioned:
+            if (ch.get("plugin_name") or "").strip().lower() in mentioned:
+                fused += 0.15
+            else:
+                fused -= 0.25
+        if content_tokens(question, *labels) and coverage <= 0:
+            fused -= 0.20
+        scored.append((fused, cosine, coverage, ch))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    top = []
+    for _fused, cosine, coverage, ch in scored:
+        if cosine > floor or coverage >= 0.5:
+            top.append(ch)
+        if len(top) >= limit:
+            break
+    return top
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

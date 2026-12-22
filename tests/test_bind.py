@@ -80,6 +80,9 @@ class BindApi(AppCase):
             appdata = Path(tmp) / "AppData"
             with mock.patch.dict(os.environ, {"APPDATA": str(appdata)}):
                 os.environ.pop("HOST", None)
+                os.environ.pop("STUDIO_BOUND", None)
+                # The live launcher preference must not decide what this isolated app is bound to.
+                self.app.config["BOUND_HOST"] = "127.0.0.1"
                 r = self.c.get("/api/bind")
                 self.assertEqual(r.status_code, 200)
                 body = r.get_json()

@@ -10,8 +10,9 @@ from pathlib import Path
 from flask import (Blueprint, abort, current_app, jsonify, render_template, request,
                    send_file, send_from_directory)
 
-from ..db import get_db, one, rows
+from ..db import get_db, get_setting, one, rows, set_setting
 from ..services import activity, secrets, trash
+from ..services.local_only import require_loopback
 from ..services.cubase import decode_report, import_report, retag_all
 
 bp = Blueprint("plugins", __name__)
@@ -300,6 +301,7 @@ def plugins_import():
 @bp.post("/api/plugins/import-from-path")
 def plugins_import_from_path():
     """Desktop app: import a Cubase report by absolute path on this machine."""
+    require_loopback()
     path = Path(str((request.get_json(silent=True) or {}).get("path") or "")).expanduser()
     if not path.is_file():
         return jsonify(error="File not found."), 400
@@ -307,12 +309,30 @@ def plugins_import_from_path():
         raw = path.read_bytes()
     except OSError as e:
         return jsonify(error=str(e)), 400
-    return _run_plugin_import(decode_report(raw), path.name)
+    result = _run_plugin_import(decode_report(raw), path.name)
+    status = result[1] if isinstance(result, tuple) else 200
+    if status == 200 and request.args.get("mode") != "preview":
+        set_setting("cubase_report_path", str(path))
+    return result
+
+
+@bp.get("/api/plugins/last-report")
+def plugins_last_report():
+    """Remembered Cubase report path, if that file is still readable."""
+    path = str(get_setting("cubase_report_path", "") or "").strip()
+    p = Path(path).expanduser() if path else None
+    exists = bool(p and p.is_file())
+    return jsonify(
+        path=str(p) if exists else "",
+        filename=p.name if exists else "",
+        exists=exists,
+    )
 
 
 @bp.post("/api/plugins/scan-image-folder")
 def scan_image_folder():
     """Desktop app: list image files under a folder (for bulk match + import)."""
+    require_loopback()
     folder = Path(str((request.get_json(silent=True) or {}).get("folder") or "")).expanduser()
     if not folder.is_dir():
         return jsonify(error="Folder not found."), 400
@@ -333,6 +353,7 @@ def scan_image_folder():
 @bp.get("/api/local-media")
 def local_media():
     """Serve a local image by absolute path (desktop bulk-import thumbnails)."""
+    require_loopback()
     path = Path(str(request.args.get("path") or "")).expanduser()
     if not path.is_file() or path.suffix.lower() not in ALLOWED_IMG:
         abort(404)
@@ -343,6 +364,7 @@ def local_media():
 @bp.post("/api/plugins/<int:pid>/images/from-paths")
 def images_from_paths(pid):
     """Desktop app: copy local image files into the plug-in's gallery."""
+    require_loopback()
     _get(pid)
     paths = (request.get_json(silent=True) or {}).get("paths") or []
     db = get_db()

@@ -202,6 +202,27 @@
     reportPath = "";
     setReportLabel(f ? f.name : "");
   });
+  const reimportBtn = $("#reimportReport");
+  const lastReportHint = $("#lastReportHint");
+  let lastReportPath = "";
+  const showLastReport = (info) => {
+    lastReportPath = info && info.exists ? info.path : "";
+    if (reimportBtn) reimportBtn.hidden = !lastReportPath;
+    if (lastReportHint) {
+      lastReportHint.hidden = !lastReportPath;
+      lastReportHint.textContent = lastReportPath ? `Last report: ${info.filename}` : "";
+    }
+  };
+  if (reimportBtn) {
+    api("GET", "/api/plugins/last-report").then(showLastReport).catch(() => {});
+    reimportBtn.addEventListener("click", () => {
+      if (!lastReportPath) return toast("The last report file is no longer there", true);
+      reportPath = lastReportPath;
+      reportInput.value = "";
+      setReportLabel(lastReportPath.split(/[/\\]/).pop());
+      $("#importBtn").click();
+    });
+  }
   const prevBox = $("#importPreview");
   const importBody = (mode) => reportPath
     ? api("POST", `/api/plugins/import-from-path?mode=${mode}`, { path: reportPath })
@@ -232,6 +253,7 @@
         prevBox.hidden = true; prevBox.innerHTML = "";
         $("#importResult").innerHTML = `Imported: ${done.added} new, ${done.updated} updated, ${done.missing.length} flagged missing, ${done.restored.length} restored. <a href="/plugins/reports#imports">See the history</a>.`;
         toast("Import complete");
+        if (reportPath) showLastReport({ exists: true, path: reportPath, filename: reportPath.split(/[/\\]/).pop() });
       });
     } finally { $("#importBtn").disabled = false; }
   });

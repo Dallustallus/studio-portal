@@ -1,4 +1,5 @@
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -13,6 +14,22 @@ def _package_root() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(sys._MEIPASS)
     return Path(__file__).resolve().parent.parent
+
+
+def _secret_key(instance: Path) -> str:
+    env = (os.environ.get("SECRET_KEY") or "").strip()
+    if env:
+        return env
+    path = instance / "secret_key"
+    try:
+        stored = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        stored = ""
+    if stored:
+        return stored
+    value = secrets.token_hex(32)
+    path.write_text(value, encoding="utf-8")
+    return value
 
 
 def create_app(test_config=None) -> Flask:
@@ -31,7 +48,7 @@ def create_app(test_config=None) -> Flask:
         static_folder=str(root / "app" / "static"),
     )
     app.config.update(
-        SECRET_KEY=os.environ.get("SECRET_KEY", "dev-change-me"),
+        SECRET_KEY=_secret_key(instance),
         DATABASE=str(instance / "studio.db"),
         UPLOAD_DIR=str(instance / "uploads"),
         MAX_CONTENT_LENGTH=300 * 1024 * 1024,
@@ -47,6 +64,10 @@ def create_app(test_config=None) -> Flask:
 
     db.init_db(app)
     app.teardown_appcontext(db.close_db)
+    with app.app_context():
+        from .services.bounce_analyse import recover_interrupted
+
+        recover_interrupted()
 
     from .blueprints import core, plugins, projects, plugin_tools, system
 

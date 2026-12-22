@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import zlib
 from pathlib import Path
 
@@ -190,3 +191,43 @@ def suggest_from_bytes(data: bytes, plugins: list[dict], exclude_ids: set[int] |
 def suggest_from_path(path: Path, plugins: list[dict], exclude_ids: set[int] | None = None) -> list[dict]:
     data = path.read_bytes()
     return suggest_from_bytes(data, plugins, exclude_ids=exclude_ids)
+
+
+_TEMPO_MARK = b"MusicalTempo"
+_TEMPO_FLOAT = b"Float\x00\x00\x04"
+
+
+def tempo_from_bytes(data: bytes) -> int | None:
+    """Project tempo stored after the MusicalTempo Float tag. None if it cannot be read."""
+    start = 0
+    while True:
+        i = data.find(_TEMPO_MARK, start)
+        if i < 0:
+            return None
+        window = data[i:i + 96]
+        fl = window.find(_TEMPO_FLOAT)
+        if fl >= 0 and fl + len(_TEMPO_FLOAT) + 8 <= len(window):
+            tempo = struct.unpack_from(">d", window, fl + len(_TEMPO_FLOAT))[0]
+            if 20 <= tempo <= 400:
+                return int(round(tempo))
+        start = i + len(_TEMPO_MARK)
+
+
+def read_tempo(path: Path) -> int | None:
+    """Read the Cubase project tempo without loading the whole .cpr when possible."""
+    if path.suffix.lower() != ".cpr" or not path.is_file():
+        return None
+    overlap = 96
+    prev = b""
+    try:
+        with path.open("rb") as fh:
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    return tempo_from_bytes(prev) if prev else None
+                found = tempo_from_bytes(prev + chunk)
+                if found is not None:
+                    return found
+                prev = (prev + chunk)[-overlap:]
+    except OSError:
+        return None

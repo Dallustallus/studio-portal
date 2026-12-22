@@ -61,12 +61,17 @@ CREATE TABLE IF NOT EXISTS track_audio (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     track_id       INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
     label          TEXT NOT NULL DEFAULT '',
-    filename       TEXT NOT NULL,             -- stored name under uploads/tracks/
+    filename       TEXT NOT NULL DEFAULT '',  -- stored name under uploads/tracks/; empty when only linked
     original_name  TEXT NOT NULL DEFAULT '',
+    source_path    TEXT NOT NULL DEFAULT '',  -- original file on disk; empty when the version is only a portal copy
+    source_mtime   REAL NOT NULL DEFAULT 0,
+    source_size    INTEGER NOT NULL DEFAULT 0,
     size           INTEGER NOT NULL DEFAULT 0,
     duration       REAL,
     lufs           REAL,
     peak_db        REAL,
+    short_term_max REAL,                      -- max short-term loudness (3 s), LUFS
+    lra            REAL,                      -- loudness range, EBU Tech 3342, LU
     analysis_ver   INTEGER NOT NULL DEFAULT 0, -- which loudness method produced lufs (see ANALYSIS_VERSION)
     peaks          TEXT NOT NULL DEFAULT '[]', -- JSON list of 0..1 values for the waveform
     stereo_width   REAL,                      -- 0..1 from Analyse bounce (null if not run)
@@ -257,6 +262,14 @@ CREATE TABLE IF NOT EXISTS studio_chunks (
     embedding   TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_studio_chunks_manual ON studio_chunks(manual_id, ord);
+
+-- Cached catalogue embeddings so Producer chat can match questions that do not share tag words.
+CREATE TABLE IF NOT EXISTS plugin_search (
+    plugin_id  INTEGER PRIMARY KEY REFERENCES plugins(id) ON DELETE CASCADE,
+    model      TEXT NOT NULL DEFAULT '',
+    digest     TEXT NOT NULL DEFAULT '',
+    embedding  TEXT NOT NULL DEFAULT '[]'
+);
 
 -- History of Cubase report imports (what changed each time)
 CREATE TABLE IF NOT EXISTS import_log (

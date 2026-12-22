@@ -84,6 +84,16 @@ async function run() {
   const tiny = (await Loudness.measure(sine(48000, 1000, [[0.2, -10]]), 48000)).lufs;
   row("shorter than one 400 ms block", "none", tiny == null ? "none" : tiny.toFixed(2), tiny == null);
 
+  /* 6. short-term loudness and loudness range (EBU Tech 3342) */
+  const steady = await Loudness.measure(sine(48000, 1000, [[20, -23]]), 48000);
+  row("steady -23 dBFS short-term max", "-23.0 LUFS", steady.shortTermMax == null ? "none" : steady.shortTermMax.toFixed(2) + " LUFS",
+    steady.shortTermMax != null && Math.abs(steady.shortTermMax + 23) <= 0.1);
+  row("steady -23 dBFS loudness range", "about 0 LU", steady.lra == null ? "none" : steady.lra.toFixed(2) + " LU",
+    steady.lra != null && steady.lra <= 0.5);
+  const stepped = await Loudness.measure(sine(48000, 1000, [[12, -36], [12, -20]]), 48000);
+  row("stepped -36 / -20 dBFS loudness range", "at least 8 LU", stepped.lra == null ? "none" : stepped.lra.toFixed(2) + " LU",
+    stepped.lra != null && stepped.lra >= 8);
+
   const s = document.getElementById("summary");
   s.textContent = fails ? `${fails} of ${total} checks FAILED` : `All ${total} checks passed`;
   s.className = fails ? "bad" : "ok";

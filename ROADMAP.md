@@ -11,12 +11,13 @@ Ideas are grouped by module. The order inside each group is roughly the order I'
 | | Feature | Notes |
 |---|---------|-------|
 | ✅ | **Audio versions** | Several audio files per track ("Mix v1", "Mix v2", "Master"), each with a label, upload date and loudness readout. Old single previews were migrated into versions. |
+| ✅ | **Link original audio** | Desktop **drop** and **browse** link the bounce on disk. Browser upload still copies, because a browser file has no lasting path. **Freeze** copies a linked version into the portal; turning Freeze off removes that copy if the original is still there. A version that was copied earlier can use **Link original** so Freeze can be turned off. A linked version shows missing if the file moves, and follows the file if Cubase overwrites the same name. Delete leaves the original alone. Playback, waveform and Analyse bounce read the linked file. |
 | ✅ | **A/B comparison** | Pick two versions, flip between them while playing in sync, optional loudness-matching so the louder one doesn't "win". |
-| ✅ | **A/B measurement compare** | When both versions are analysed, compute B minus A from the stored bounce numbers: loudness, peak, width, correlation, clips, bands, spectrum and aligned sections. Audio tab **More** shows one short comparison line. Ask sends both versions to Producer chat. Chat describes the differences and areas to check by ear, and does not declare a winner. Louder or wider is a change, not an improvement. |
+| ✅ | **A/B measurement compare** | Compute B minus A from stored loudness and, when both versions are analysed, bounce numbers: loudness, peak, LRA, width, correlation, clips, bands, spectrum and aligned sections. When loudness differs, the line also shows the sample-peak difference after matching loudness. Audio tab **More** shows one short comparison line. Ask sends both versions to Producer chat. Chat describes the differences and areas to check by ear, and does not declare a winner. Louder or wider is a change, not an improvement. Spectrum curves stay peak-scaled tone. |
 | ✅ | **Waveform player** | Waveform with click-to-seek, drag to set a loop region, play/stop with Space. |
 | ✅ | **Timestamped comments** | "Snare too loud at 1:24" — click to jump, tick off when fixed. Markers show on the waveform. |
-| ✅ | **Loudness readout** | Integrated loudness (LUFS, ITU-R BS.1770-4), sample peak and duration, calculated in the browser on upload. Verified against the standard's tables and the EBU Tech 3341 test signals. |
-| ✅ | **Analyse bounce** | On-demand button per audio version: 3-band + 7-band spectrum, stereo width and correlation, clip count, estimated BPM/key, and timed sections (`pip install -r requirements-analyse.txt`). Sections are bar-aligned when BPM is known. Fills empty track BPM/key only. Audio tab + Producer chat use the numbers (chat also gets crest/PLR and section development). No true peak / LRA. |
+| ✅ | **Loudness readout** | Integrated loudness (LUFS, ITU-R BS.1770-4), sample peak, duration, max short-term loudness and LRA, calculated in the browser. Verified against the standard's tables and the EBU Tech 3341 test signals. |
+| ✅ | **Analyse bounce** | On-demand button per audio version: 3-band + 7-band spectrum, stereo width and correlation, clip count, estimated BPM/key, and timed sections (`pip install -r requirements-analyse.txt`). Sections are bar-aligned when BPM is known. Fills empty track BPM/key only. Audio tab + Producer chat use the numbers (chat also gets crest/PLR, short-term loudness, LRA and section development). No true peak. |
 | ✅ | **Spectrum A/B** | Audio tab overlays the log spectrum of the current version, and of both A/B versions when comparing mixdowns and masters. Curves are peak-scaled. Bounce stats and the graph sit behind **More**; A/B opens that panel. Chat gets the whole-song curve and the section spectra. No EQ-matching suggestions. |
 | ✅ | **Reduced spectrogram** | Whole-song 48-bin curve plus a 16-bin log spectrum on each timed section, each relative to that slice’s peak. Producer chat gets both as labelled dB numbers so a review can talk about tone over time. 7-band shares stay as the short summary. Re-run Analyse bounce to fill section curves. Audio tab section curves can come later. |
 | ✅ | **Cubase project link** | Path to the `.cpr`, plus a "last saved" date (read from the file you pick, or automatically if the path is visible to the server). Shown on cards. |
@@ -77,7 +78,7 @@ Ideas are grouped by module. The order inside each group is roughly the order I'
 
 ---
 
-## Phase 5 — Desktop app (pywebview, Windows)  🚧 in progress
+## Phase 5 — Desktop app (pywebview, Windows)  ✅ daily use; installer UI later
 
 The same Flask app, shown in a native window instead of a browser tab, with access to the local machine.
 
@@ -90,7 +91,20 @@ The same Flask app, shown in a native window instead of a browser tab, with acce
 | ✅ | **Native file dialogs** | `.cpr`, Cubase report `.txt`, auto-backup folder, bulk screenshot folder (browser file inputs remain as fallback). |
 | ✅ | **Per-user data folder** | `./instance` if present, else `%APPDATA%\StudioPortal`; first empty dir can import an old `instance/`. |
 | ✅ | **Packaging** | PyInstaller onedir via `build-desktop.ps1` → `dist\StudioPortal\StudioPortal.exe`. Icon / start-with-Windows / installer UI later. |
-| 🚧 | **Cubase integration (still to finish)** | Done so far: track modal button row (Choose / Refresh date / Open / Show in Explorer); **Suggest from .cpr** on the Plug-ins tab (heuristic scan → review checklist → add to usage, never automatic). **Still to complete:** folder watch, report re-import shortcut, BPM/key from `.cpr`. Do not treat Phase 5 as done until these are closed (Phase 6 can run in parallel). |
+| ✅ | **Cubase integration** | Track modal button row (Choose / Refresh date / Open / Show in Explorer); **Suggest from .cpr** on the Plug-ins tab (heuristic scan → review checklist → add to usage, never automatic). Known `.cpr` paths are checked so last-saved updates after a Cubase save. Settings can re-import the last report after a preview. An empty BPM is filled from the project tempo; an existing BPM or key is left alone. Project key is still entered by hand. |
+
+### Review follow-up (agreed order)
+
+Work these in order. Later items wait until the current one is shipped.
+
+| | Step | Notes |
+|---|------|-------|
+| ✅ | **1. Cubase polish** | Known `.cpr` paths are watched so last-saved updates after a Cubase save. **Re-import last report** previews the remembered file. An empty BPM is filled from the project tempo. Existing BPM and key values stay as they are. Project key stays manual: the Cubase scale helper did not match the stored keys. |
+| ✅ | **2. A/B measurements** | Loudness, LRA and short-term loudness are stored. A/B shows the raw difference and the sample-peak difference after matching loudness. Spectrum curves stay a tone comparison. |
+| ✅ | **3. Catalogue retrieval** | Questions that do not share tag words still shortlist owned plug-ins, using concept tags and cached meaning matches on top of the keyword shortlist. |
+| ✅ | **4. Manual search check** | Real questions against the imported PDFs now retrieve the Cubase, ELEFLOW and mastering pages that answer them. Search ranks by meaning and by the distinctive words in the question. |
+| ✅ | **5. Analyse bounce jobs** | One analysis runs at a time. Files longer than 20 minutes, or larger than 800 MB, are refused. An interrupted job is marked so the Audio tab does not keep waiting. |
+| ✅ | **6. LAN hardening** | Web fetches connect to the checked address. Desktop open and reveal only use known paths. Path APIs that read this PC are limited to this PC. |
 
 ---
 
@@ -118,7 +132,7 @@ An optional chat that answers from **manuals you attach to plug-ins** and your c
 
 ## Known limitations
 
-- **Loudness** uses the exact BS.1770-4 filters and gating and passes the standard's reference values and the EBU Tech 3341 test signals (`/static/selftest/loudness.html`). It does not measure **true peak** (only sample peak), and loudness range (LRA) isn't shown. Older readings made with the first, approximate method are re-measured automatically when the track is opened.
+- **Loudness** uses the exact BS.1770-4 filters and gating and passes the standard's reference values and the EBU Tech 3341 test signals (`/static/selftest/loudness.html`). It also stores max short-term loudness and LRA. It does not measure **true peak** (only sample peak). Older readings are re-measured automatically when the track is opened.
 - **Audio formats** the waveform and loudness can read depend on the browser's decoder (mp3, wav, m4a, ogg are safe; some AIFF/FLAC files may play but not analyse).
 - **Cubase "last saved"** can only be read automatically if the `.cpr` path is visible to the server. Otherwise pick the file in the browser (which reads its modified date) or type the date. The desktop app (Phase 5) removes this limitation.
-- **Backups are full copies** (about the size of your audio). Keep an eye on disk space or lower the number kept.
+- **Backups are full copies** of the database and portal copies (about the size of frozen or dropped audio). Linked versions stay in their original folders, so a backup does not contain those WAVs.

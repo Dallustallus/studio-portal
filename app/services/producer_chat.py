@@ -104,7 +104,7 @@ def _prepare(
         raise ValueError("Choose a chat model in Settings → Assistant.")
 
     track_ctx = _track_context(track_id, version_id, compare_id) if track_id else None
-    catalogue_ctx, shortlist_ids = _catalogue_context(q, track_id)
+    catalogue_ctx, shortlist_ids = _catalogue_context(q, track_id, embed)
     skip_manuals = _mix_diagnosis(q)
     skip_web = _bounce_question(q, track_ctx)
     if skip_manuals:
@@ -344,7 +344,7 @@ def _track_context(track_id: int, version_id: int | None = None, compare_id: int
         lines.append(f"Cubase: {t['cubase_path']}")
 
     bounce_sql = (
-        "SELECT label, lufs, peak_db, stereo_width, stereo_corr, spectral_json, bands_json, "
+        "SELECT label, lufs, peak_db, short_term_max, lra, stereo_width, stereo_corr, spectral_json, bands_json, "
         "curve_json, sections_json, clip_count, clip_pct, est_bpm, est_key, bounce_status, bounce_analysed_at "
         "FROM track_audio "
     )
@@ -367,6 +367,10 @@ def _track_context(track_id: int, version_id: int | None = None, compare_id: int
             bits.append(f"sample peak {bounce['peak_db']:.1f} dBFS")
         if bounce.get("lufs") is not None and bounce.get("peak_db") is not None:
             bits.append(f"crest/PLR {float(bounce['peak_db']) - float(bounce['lufs']):.1f} dB (peak minus LUFS)")
+        if bounce.get("short_term_max") is not None:
+            bits.append(f"max short-term loudness {float(bounce['short_term_max']):.1f} LUFS")
+        if bounce.get("lra") is not None:
+            bits.append(f"loudness range {float(bounce['lra']):.1f} LU")
         if bounce.get("bounce_status") == "ready":
             if bounce.get("stereo_width") is not None:
                 bits.append(f"stereo width {float(bounce['stereo_width']) * 100:.0f}%")
@@ -505,10 +509,10 @@ def _track_context(track_id: int, version_id: int | None = None, compare_id: int
     return "\n".join(lines)
 
 
-def _catalogue_context(question: str, track_id: int | None) -> tuple[str, list[int]]:
+def _catalogue_context(question: str, track_id: int | None, embed: dict | None = None) -> tuple[str, list[int]]:
     from . import catalogue_retrieve
 
-    return catalogue_retrieve.format_context(question)
+    return catalogue_retrieve.format_context(question, embed=embed)
 
 
 def _manual_excerpts(settings: dict, question: str, plugin_ids: list[int] | None = None) -> tuple[list[str], list[dict]]:
@@ -541,19 +545,7 @@ def _manual_excerpts(settings: dict, question: str, plugin_ids: list[int] | None
     except Exception:
         return [], []
 
-    prefer = set(plugin_ids or [])
-    scored = []
-    for ch in chunks:
-        try:
-            emb = json.loads(ch["embedding"] or "[]")
-        except json.JSONDecodeError:
-            continue
-        score = man._cosine(q_emb, emb)
-        if prefer and ch.get("plugin_id") in prefer:
-            score += 0.06
-        scored.append((score, ch))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    top = [ch for score, ch in scored[:8] if score > 0.08]
+    top = man.rank_chunks(question, q_emb, chunks, prefer_ids=set(plugin_ids or []), limit=8, floor=0.08)
     excerpts, citations = [], []
     for i, ch in enumerate(top, 1):
         label = ch["manual_name"] or "manual"

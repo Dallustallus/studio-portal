@@ -26,6 +26,7 @@ from pathlib import Path
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5056
 OPENABLE = {".cpr", ".pdf"}  # files the page may ask us to open with their default program
+AUDIO_DROP_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".aiff", ".aif", ".webm"}
 MUTEX_NAME = "Local\\StudioPortalDesktop"
 DEFAULT_SIZE = (1440, 900)
 MIN_SIZE = (1000, 650)
@@ -254,6 +255,7 @@ class Bridge:
 
     def __init__(self):
         self._window = None
+        self._app = None
         self._do_quit = None  # set by _start_tray when the tray Quit handler exists
 
     def ping(self):
@@ -278,11 +280,15 @@ class Bridge:
         types = {
             "cpr": ("Cubase projects (*.cpr)", "All files (*.*)"),
             "txt": ("Text files (*.txt)", "All files (*.*)"),
+            "audio": ("Audio files (*.wav;*.mp3;*.m4a;*.aac;*.ogg;*.flac;*.aif;*.aiff)", "All files (*.*)"),
             "any": ("All files (*.*)",),
         }.get(kind, ("All files (*.*)",))
-        res = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False, file_types=types)
+        multiple = kind == "audio"
+        res = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=multiple, file_types=types)
         if not res:
             return None
+        if multiple:
+            return [{"path": str(Path(item))} for item in res]
         p = Path(res[0])
         try:
             modified = datetime.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
@@ -297,18 +303,28 @@ class Bridge:
         return str(res[0]) if res else None
 
     def open_path(self, path):
-        """Open a .cpr/.pdf with its default program (Cubase for .cpr)."""
-        p = Path(str(path or "")).expanduser()
-        if p.suffix.lower() not in OPENABLE:
-            return {"ok": False, "error": "That file type can't be opened from here."}
-        if not p.is_file():
-            return {"ok": False, "error": "File not found: " + str(p)}
-        os.startfile(str(p))  # noqa: S606 - extension allow-listed above
+        """Open a known .cpr/.pdf with its default program (Cubase for .cpr)."""
+        if self._app is None:
+            return {"ok": False, "error": "Desktop bridge is not ready."}
+        from app.services.bridge_paths import allowed_open
+
+        with self._app.app_context():
+            p = allowed_open(path)
+        if p is None:
+            return {"ok": False, "error": "That file can't be opened from here."}
+        os.startfile(str(p))  # noqa: S606 - path and extension checked above
         return {"ok": True}
 
     def reveal(self, path):
-        """Show a file (or folder) in Windows Explorer."""
-        p = Path(str(path or "")).expanduser()
+        """Show a known file or folder in Windows Explorer."""
+        if self._app is None:
+            return {"ok": False, "error": "Desktop bridge is not ready."}
+        from app.services.bridge_paths import allowed_reveal
+
+        with self._app.app_context():
+            p = allowed_reveal(path)
+        if p is None:
+            return {"ok": False, "error": "That path can't be opened from here."}
         if p.is_file():
             subprocess.Popen(f'explorer /select,"{p}"')
         elif p.is_dir():
@@ -422,6 +438,32 @@ def _start_tray(window, port: int, icon_file: Path | None, bridge: Bridge | None
     return tray, state
 
 
+def _bind_audio_drop(window) -> None:
+    """WebView2 hides dropped file paths from JavaScript. Pass them to the page so a drop can link the original."""
+    from webview.dom import DOMEventHandler
+
+    def on_drop(event):
+        files = ((event or {}).get("dataTransfer") or {}).get("files") or []
+        paths = []
+        for item in files:
+            raw = (item or {}).get("pywebviewFullPath") or ""
+            path = Path(raw)
+            if path.suffix.lower() in AUDIO_DROP_EXT and path.is_file():
+                paths.append(str(path))
+        if not paths:
+            return
+        window.evaluate_js(
+            "window.dispatchEvent(new CustomEvent('studio-desktop-drop', {detail: "
+            + json.dumps(paths)
+            + "}))"
+        )
+
+    def bind():
+        window.dom.document.events.drop += DOMEventHandler(on_drop)
+
+    window.events.loaded += bind
+
+
 def main():
     mutex = _acquire_singleton()
     if mutex is None:
@@ -474,6 +516,7 @@ def main():
     from app.version import APP_NAME, APP_VERSION
 
     bridge = Bridge()
+    bridge._app = app
     bridge._window = webview.create_window(
         f"{APP_NAME} {APP_VERSION}",
         open_url,
@@ -499,6 +542,7 @@ def main():
 
     bridge._window.events.resized += _on_resized
     bridge._window.events.moved += _on_moved
+    _bind_audio_drop(bridge._window)
     tray_bundle = _start_tray(bridge._window, port, icon, bridge, open_url)
     try:
         webview.start(

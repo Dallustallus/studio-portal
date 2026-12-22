@@ -149,3 +149,5 @@ def start(app, interval: int = 300) -> None:
             stop.wait(interval)
 
     threading.Thread(target=loop, name="autobackup", daemon=True).start()
+    from . import cubase_watch
+    cubase_watch.start(app)

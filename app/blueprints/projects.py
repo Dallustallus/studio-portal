@@ -4,15 +4,18 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request
+import mimetypes
 
-from ..services import activity, trash
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+
+from ..services import activity, audio_store, trash
+from ..services.local_only import require_loopback
 from ..db import get_db, one, rows
 
 bp = Blueprint("projects", __name__)
 
 # Bump together with Loudness.VERSION in static/js/loudness.js when the loudness measurement changes.
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 3
 
 
 def _log_move(title, from_stage, to_stage, tid, project_id):
@@ -150,6 +153,7 @@ def _cubase_info(r: dict) -> None:
 @bp.get("/api/cubase-mtime")
 def cubase_mtime():
     """Re-read a .cpr (or any file) modified date from a path on this machine."""
+    require_loopback()
     path = (request.args.get("path") or "").strip()
     if not path:
         return jsonify(exists=False, modified="")
@@ -158,7 +162,13 @@ def cubase_mtime():
         if not p.is_file():
             return jsonify(exists=False, modified="")
         modified = datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
-        return jsonify(exists=True, modified=modified)
+        payload = {"exists": True, "modified": modified}
+        if p.suffix.lower() == ".cpr":
+            from ..services import cpr
+            bpm = cpr.read_tempo(p)
+            if bpm is not None:
+                payload["bpm"] = bpm
+        return jsonify(payload)
     except (OSError, ValueError):
         return jsonify(exists=False, modified="")
 
@@ -236,12 +246,15 @@ def _version(r: dict, with_peaks: bool = True) -> dict:
         "id": r["id"],
         "track_id": r["track_id"],
         "label": r["label"],
-        "url": f"/media/tracks/{r['filename']}",
+        "url": f"/media/versions/{r['id']}",
         "original_name": r["original_name"],
         "size": r["size"],
+        **audio_store.status(r),
         "duration": r["duration"],
         "lufs": r["lufs"],
         "peak_db": r["peak_db"],
+        "short_term_max": r.get("short_term_max"),
+        "lra": r.get("lra"),
         "peaks": peaks,
         # older measurements (approximate method) count as not analysed, so they are re-measured once
         # Use stored peaks even for lite polls — empty `peaks` in the payload must not mean "not analysed".
@@ -554,6 +567,8 @@ def tracks_recent():
 
 @bp.get("/api/tracks/<int:tid>")
 def tracks_get(tid):
+    from ..services import cubase_watch
+    cubase_watch.sync_track(get_db(), tid)
     return jsonify(_track_detail(tid))
 
 
@@ -622,7 +637,7 @@ def tracks_delete(tid):
     if not cur:
         abort(404)
     db = get_db()
-    files = [("tracks", v["filename"]) for v in rows("SELECT filename FROM track_audio WHERE track_id = ?", (tid,))]
+    files = [("tracks", v["filename"]) for v in rows("SELECT filename FROM track_audio WHERE track_id = ?", (tid,)) if v["filename"]]
     u = trash.stash(db, "track", cur["title"], [
         ("tracks", "id = ?", (tid,)), ("track_audio", "track_id = ?", (tid,)), ("track_comments", "track_id = ?", (tid,)),
         ("time_entries", "track_id = ? AND ended_at IS NOT NULL", (tid,)), ("plugin_usage", "track_id = ?", (tid,)),
@@ -679,6 +694,135 @@ def versions_create(tid):
     return jsonify(_version(one("SELECT * FROM track_audio WHERE id = ?", (cur.lastrowid,)))), 201
 
 
+@bp.post("/api/tracks/<int:tid>/versions/from-paths")
+def versions_from_paths(tid):
+    """Desktop: link audio files in place. The portal stores the path, not a copy."""
+    require_loopback()
+    t = one("SELECT title, project_id FROM tracks WHERE id = ?", (tid,))
+    if not t:
+        abort(404)
+    paths = (request.get_json(silent=True) or {}).get("paths") or []
+    if not isinstance(paths, list) or not paths:
+        return jsonify(error="Choose an audio file."), 400
+    db = get_db()
+    created = []
+    errors = []
+    for raw in paths:
+        try:
+            path = audio_store.check_source(raw)
+        except ValueError as e:
+            errors.append(str(e))
+            continue
+        mtime, size = audio_store.file_stat(path)
+        label = path.stem[:60]
+        cur = db.execute(
+            "INSERT INTO track_audio (track_id, label, filename, original_name, size, source_path, source_mtime, source_size) "
+            "VALUES (?, ?, '', ?, ?, ?, ?, ?)",
+            (tid, label, path.name[:180], size, str(path), mtime, size),
+        )
+        created.append(cur.lastrowid)
+        activity.log("audio", "Linked audio version", label, f"on {t['title']}", f"/projects/{t['project_id'] or ''}?track={tid}")
+    if created:
+        db.execute("UPDATE tracks SET updated_at = datetime('now') WHERE id = ?", (tid,))
+        db.commit()
+    if not created:
+        return jsonify(error=errors[0] if errors else "Choose an audio file."), 400
+    versions = [_version(one("SELECT * FROM track_audio WHERE id = ?", (vid,))) for vid in created]
+    return jsonify(versions=versions, errors=errors), 201
+
+
+@bp.get("/media/versions/<int:vid>")
+def version_media(vid):
+    cur = one("SELECT * FROM track_audio WHERE id = ?", (vid,))
+    if not cur:
+        abort(404)
+    path = audio_store.playback_path(cur)
+    if not path:
+        abort(404)
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return send_file(path, mimetype=mime, conditional=True, download_name=cur["original_name"] or path.name)
+
+
+@bp.put("/api/versions/<int:vid>/link")
+def versions_link(vid):
+    """Remember the original bounce for a version that was copied into the portal."""
+    require_loopback()
+    cur = one("SELECT * FROM track_audio WHERE id = ?", (vid,))
+    if not cur:
+        abort(404)
+    raw = (request.get_json(silent=True) or {}).get("path") or ""
+    try:
+        path = audio_store.check_source(raw)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    mtime, size = audio_store.file_stat(path)
+    db = get_db()
+    db.execute(
+        "UPDATE track_audio SET source_path=?, source_mtime=?, source_size=? WHERE id=?",
+        (str(path), mtime, size, vid),
+    )
+    t = one("SELECT title, project_id FROM tracks WHERE id = ?", (cur["track_id"],))
+    label = cur["label"] or cur["original_name"]
+    activity.log(
+        "audio",
+        "Linked audio version",
+        label,
+        f"on {t['title']}" if t else "",
+        f"/projects/{(t or {}).get('project_id') or ''}?track={cur['track_id']}",
+    )
+    db.execute("UPDATE tracks SET updated_at = datetime('now') WHERE id = ?", (cur["track_id"],))
+    db.commit()
+    return jsonify(_version(one("SELECT * FROM track_audio WHERE id = ?", (vid,))))
+
+
+@bp.put("/api/versions/<int:vid>/freeze")
+def versions_freeze(vid):
+    """Freeze copies the linked original into the portal. Unfreeze removes that copy."""
+    cur = one("SELECT * FROM track_audio WHERE id = ?", (vid,))
+    if not cur:
+        abort(404)
+    want = bool((request.get_json(silent=True) or {}).get("frozen"))
+    info = audio_store.status(cur)
+    db = get_db()
+    t = one("SELECT title, project_id FROM tracks WHERE id = ?", (cur["track_id"],))
+    label = cur["label"] or cur["original_name"]
+    if want:
+        if info["frozen"] and audio_store.copy_path(cur["filename"]):
+            return jsonify(_version(cur))
+        source = audio_store.linked_path(cur.get("source_path"))
+        if not source:
+            return jsonify(error="The original file is missing, so this version cannot be frozen."), 400
+        try:
+            stored, size = audio_store.freeze_copy(source)
+        except OSError as e:
+            return jsonify(error=str(e)), 400
+        mtime, src_size = audio_store.file_stat(source)
+        db.execute(
+            "UPDATE track_audio SET filename=?, size=?, source_mtime=?, source_size=? WHERE id=?",
+            (stored, size, mtime, src_size, vid),
+        )
+        activity.log("audio", "Froze audio version", label, f"on {t['title']}" if t else "", f"/projects/{(t or {}).get('project_id') or ''}?track={cur['track_id']}")
+    else:
+        if not info["frozen"]:
+            return jsonify(_version(cur))
+        source = audio_store.linked_path(cur.get("source_path"))
+        if not source:
+            return jsonify(error="The original file is missing. Keep the frozen copy, or the version cannot play."), 400
+        try:
+            audio_store.remove_copy(cur["filename"])
+        except OSError as e:
+            return jsonify(error=str(e)), 400
+        mtime, size = audio_store.file_stat(source)
+        db.execute(
+            "UPDATE track_audio SET filename='', size=?, source_mtime=?, source_size=? WHERE id=?",
+            (size, mtime, size, vid),
+        )
+        activity.log("audio", "Unfroze audio version", label, f"on {t['title']}" if t else "", f"/projects/{(t or {}).get('project_id') or ''}?track={cur['track_id']}")
+    db.execute("UPDATE tracks SET updated_at = datetime('now') WHERE id = ?", (cur["track_id"],))
+    db.commit()
+    return jsonify(_version(one("SELECT * FROM track_audio WHERE id = ?", (vid,))))
+
+
 @bp.put("/api/versions/<int:vid>")
 def versions_update(vid):
     cur = one("SELECT * FROM track_audio WHERE id = ?", (vid,))
@@ -693,14 +837,16 @@ def versions_update(vid):
     except (TypeError, ValueError):
         ver = cur["analysis_ver"]
     peak_db = _float_or_none(d["peak_db"]) if "peak_db" in d else cur["peak_db"]
+    short_term_max = _float_or_none(d["short_term_max"]) if "short_term_max" in d else cur.get("short_term_max")
+    lra = _float_or_none(d["lra"]) if "lra" in d else cur.get("lra")
     peaks = cur["peaks"]
     if "peaks" in d and isinstance(d["peaks"], list):
         vals = [round(max(0.0, min(1.0, _float_or_none(p) or 0.0)), 3) for p in d["peaks"][:2000]]
         peaks = json.dumps(vals)
     db = get_db()
     db.execute(
-        "UPDATE track_audio SET label=?, duration=?, lufs=?, peak_db=?, peaks=?, analysis_ver=? WHERE id=?",
-        (label, duration, lufs, peak_db, peaks, ver, vid),
+        "UPDATE track_audio SET label=?, duration=?, lufs=?, peak_db=?, short_term_max=?, lra=?, peaks=?, analysis_ver=? WHERE id=?",
+        (label, duration, lufs, peak_db, short_term_max, lra, peaks, ver, vid),
     )
     db.commit()
     return jsonify(_version(one("SELECT * FROM track_audio WHERE id = ?", (vid,))))
@@ -714,7 +860,7 @@ def versions_delete(vid):
     db = get_db()
     label = f"{cur['label'] or cur['original_name']}"
     u = trash.stash(db, "audio version", label, [("track_audio", "id = ?", (vid,)), ("track_comments", "audio_id = ?", (vid,))],
-                    [("tracks", cur["filename"])])
+                    [("tracks", cur["filename"])] if cur["filename"] else [])
     db.execute("DELETE FROM track_audio WHERE id = ?", (vid,))
     t = one("SELECT title FROM tracks WHERE id = ?", (cur["track_id"],))
     activity.log("audio", "Deleted audio version", label, f"on {t['title']}" if t else "")

@@ -1,5 +1,5 @@
 /* Audio panel for the track editor:
-   - several audio versions per track (upload by drop / browse)
+   - several audio versions per track (desktop drop/browse links the original; browser copies)
    - waveform: click to seek, drag to set a loop region
    - timestamped comments with markers on the waveform
    - A/B compare two versions in sync, optionally loudness-matched
@@ -59,6 +59,8 @@
     try {
       const m = await Loudness.measure(channels, sr);
       if (m.lufs != null) out.lufs = Math.round(m.lufs * 10) / 10;
+      if (m.shortTermMax != null) out.short_term_max = Math.round(m.shortTermMax * 10) / 10;
+      if (m.lra != null) out.lra = Math.round(m.lra * 10) / 10;
     } catch (_) { /* waveform still works */ }
     return out;
   }
@@ -92,7 +94,7 @@
     root.innerHTML = `
       <div class="ap-drop" id="apDrop">
         <input type="file" id="apFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aiff,.aif" multiple hidden>
-        <span class="ap-drop-msg"><b>Drop audio here</b> or <button type="button" class="linkish" id="apPick">browse</button> — each file becomes a new version</span>
+        <span class="ap-drop-msg"></span>
       </div>
       <div id="apMain" hidden>
         <div class="ap-ab" id="apAB" hidden></div>
@@ -453,6 +455,8 @@
       }
       const loudPending = analysing.has(v.id) || (v.lufs == null && !v.analysed && !failed.has(v.id));
       const bounceBits = [];
+      if (v.short_term_max != null) bounceBits.push(`<span class="ap-stat" title="Loudest 3-second short-term loudness. Useful for the hottest passage, not the whole-song average."><i>Short-term</i><b>${Number(v.short_term_max).toFixed(1)}</b><em>LUFS</em></span>`);
+      if (v.lra != null) bounceBits.push(`<span class="ap-stat" title="Loudness range (EBU Tech 3342). Higher means more variation between quiet and loud passages."><i>LRA</i><b>${Number(v.lra).toFixed(1)}</b><em>LU</em></span>`);
       let bandsHtml = "";
       let bounceNote = "";
       if (v.bounce_status === "ready") {
@@ -500,7 +504,7 @@
       } else if (v.bounce_status === "error") {
         bounceNote = `<span class="muted" title="${esc(v.bounce_error || "error")}">Bounce analyse failed: ${esc(v.bounce_error || "error")}</span>`;
       }
-      const hasMore = bounceBits.length > 0 || !!bandsHtml || !!(slotB && (byId(slotB)?.bounce_status === "ready" || v.bounce_status === "ready"));
+      const hasMore = bounceBits.length > 0 || !!bandsHtml || !!(slotB && (AorBLoud(slotA, slotB) || byId(slotB)?.bounce_status === "ready" || v.bounce_status === "ready"));
       // Don't hide bounce stats while browser loudness is still chewing a large WAV
       const loudTip = loudPending
         ? "Large WAVs can take a few minutes to measure loudness in the browser."
@@ -518,7 +522,7 @@
         <div class="ap-stats-line ap-stats-main">${loudBlock}${bounceNote}${moreBtn}</div>
         ${statsMore && bounceBits.length ? `<div class="ap-stats-line">${bounceBits.join("")}</div>` : ""}
         ${statsMore ? bandsHtml : ""}
-        ${statsMore && slotB ? `<p class="muted ap-compare" title="Measured B minus A from Analyse bounce. Louder or wider is a change, not a verdict.">${esc(compareLine())}</p>` : ""}`;
+        ${statsMore && slotB ? `<p class="muted ap-compare" title="Measured B minus A. Loudness-matched peak is shown when the two versions differ in loudness. Louder or wider is a change, not a verdict.">${esc(compareLine())}</p>` : ""}`;
       paintSpectrum();
       if (statsMore && slotB) ensureCompare();
     }
@@ -526,7 +530,12 @@
     function compareKey() {
       if (!slotB || !slotA) return "";
       const A = byId(slotA), B = byId(slotB);
-      return [slotA, slotB, A?.bounce_status || "", B?.bounce_status || "", A?.bounce_analysed_at || "", B?.bounce_analysed_at || ""].join(":");
+      return [slotA, slotB, A?.bounce_status || "", B?.bounce_status || "", A?.lufs ?? "", B?.lufs ?? "", A?.lra ?? "", B?.lra ?? "", A?.bounce_analysed_at || "", B?.bounce_analysed_at || ""].join(":");
+    }
+
+    function AorBLoud(aId, bId) {
+      const A = byId(aId), B = byId(bId);
+      return A?.lufs != null && B?.lufs != null;
     }
 
     function compareLine() {
@@ -534,8 +543,8 @@
       if (!key) return "";
       if (compareState.key === key && compareState.summary) return compareState.summary;
       const A = byId(slotA), B = byId(slotB);
-      if (A?.bounce_status !== "ready" || B?.bounce_status !== "ready") {
-        return "Analyse both versions to compare measurements.";
+      if (!AorBLoud(slotA, slotB) && (A?.bounce_status !== "ready" || B?.bounce_status !== "ready")) {
+        return "Measure loudness on both versions to compare them.";
       }
       return compareState.pending ? "Comparing measurements…" : "Comparing measurements…";
     }
@@ -544,8 +553,8 @@
       const key = compareKey();
       if (!key) return;
       const A = byId(slotA), B = byId(slotB);
-      if (A?.bounce_status !== "ready" || B?.bounce_status !== "ready") {
-        compareState = { key, summary: "Analyse both versions to compare measurements.", pending: false };
+      if (!AorBLoud(slotA, slotB) && (A?.bounce_status !== "ready" || B?.bounce_status !== "ready")) {
+        compareState = { key, summary: "Measure loudness on both versions to compare them.", pending: false };
         return;
       }
       if (compareState.key === key && (compareState.summary || compareState.pending)) return;
@@ -779,13 +788,29 @@
           bounceHint,
           v.duration ? fmtClock(v.duration) : null,
           fmtSize(v.size),
+          v.missing ? "file missing" : null,
+          v.changed ? "file changed" : null,
+          v.linked && !v.frozen ? "linked" : null,
+          v.frozen ? "frozen" : null,
           timeAgo((v.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10)),
         ].filter(Boolean).join(" · ");
         const analyseLabel = v.bounce_status === "pending"
           ? (v.bounce_pct ? `${v.bounce_pct}%` : "…")
           : v.bounce_status === "ready" ? "Re-analyse" : "Analyse";
+        const freezeTitle = v.can_unfreeze
+          ? "Copied into the portal. Turn off to use the original file again."
+          : v.can_freeze
+            ? "Copy this bounce into the portal so later overwrites of the original do not change it."
+            : v.linked
+              ? "The original file is missing, so the portal copy stays."
+              : "This version is already a copy in the portal.";
+        const freezeOn = !!v.frozen;
+        const freezeLock = !(v.can_freeze || v.can_unfreeze);
+        const linkBtn = freezeLock && v.frozen && !v.linked && Studio.desktopApi()
+          ? `<button type="button" class="btn sm ap-link" data-link title="Choose the original bounce so Freeze can be turned off">Link original</button>`
+          : "";
         return `
-        <div class="ap-ver ${v.id === slotA ? "is-a" : ""} ${v.id === slotB ? "is-b" : ""}" data-id="${v.id}">
+        <div class="ap-ver ${v.id === slotA ? "is-a" : ""} ${v.id === slotB ? "is-b" : ""} ${v.missing ? "is-missing" : ""}" data-id="${v.id}">
           <div class="ap-slots">
             <button type="button" class="ap-slot ${v.id === slotA ? "on" : ""}" data-slot="A" title="Play this version">A</button>
             ${versions.length > 1 ? `<button type="button" class="ap-slot ${v.id === slotB ? "on" : ""}" data-slot="B" title="Compare this version against A">B</button>` : ""}
@@ -794,7 +819,9 @@
             <input class="ap-ver-label" value="${esc(v.label)}" maxlength="60" aria-label="Version name">
             <div class="ap-ver-meta">${esc(meta)}</div>
           </div>
-          <button type="button" class="btn sm ap-analyse" data-analyse ${v.bounce_status === "pending" ? "disabled" : ""} title="Spectrum, stereo width/correlation, clips, estimated BPM/key (optional librosa)">${analyseLabel}</button>
+          ${linkBtn}
+          <label class="ap-freeze" title="${esc(freezeTitle)}"><input type="checkbox" data-freeze ${freezeOn ? "checked" : ""} ${freezeLock ? "disabled" : ""}>Freeze</label>
+          <button type="button" class="btn sm ap-analyse" data-analyse ${v.bounce_status === "pending" || v.missing ? "disabled" : ""} title="Spectrum, stereo width/correlation, clips, estimated BPM/key (optional librosa)">${analyseLabel}</button>
           <a class="icon-btn" href="${esc(v.url)}" download="${esc(v.original_name || v.label)}" title="Download">${I.dl}</a>
           <button type="button" class="icon-btn ap-ver-del" data-del title="Delete this version">${I.x}</button>
         </div>`;
@@ -859,6 +886,21 @@
         else if (id !== slotA) setB(slotB === id ? null : id);
         return;
       }
+      if (e.target.closest("[data-link]")) {
+        const d = Studio.desktopApi();
+        if (!d || typeof d.choose_file !== "function") return;
+        const res = await d.choose_file("audio");
+        const paths = !res ? [] : Array.isArray(res) ? res.map((x) => (typeof x === "string" ? x : x.path)) : [res.path];
+        const path = paths.filter(Boolean)[0];
+        if (!path) return;
+        try {
+          const v = await api("PUT", `/api/versions/${id}/link`, { path });
+          mergeVersion(v);
+          paintVersions();
+          toast("Original linked — turn Freeze off to stop using the portal copy");
+        } catch (_) { /* api toasts */ }
+        return;
+      }
       if (e.target.closest("[data-analyse]")) {
         try {
           const v = await api("POST", `/api/versions/${id}/analyse`, {});
@@ -874,15 +916,37 @@
         const v = byId(id);
         const ok = await askConfirm({
           title: "Delete this version?",
-          message: `“${v.label}” and its comments will be permanently removed.`,
+          message: v.linked
+            ? `“${v.label}” and its comments will be removed from the portal. The original file on disk stays.`
+            : `“${v.label}” and its comments will be permanently removed.`,
           confirmLabel: "Delete version",
         });
         if (ok) await removeVersion(id);
       }
     });
     $("#apVersions").addEventListener("change", async (e) => {
+      const row = e.target.closest(".ap-ver");
+      if (!row) return;
+      const id = +row.dataset.id;
+      if (e.target.matches("[data-freeze]")) {
+        const want = e.target.checked;
+        halt();
+        const audio = els.get(id);
+        if (audio) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        try {
+          const v = await api("PUT", `/api/versions/${id}/freeze`, { frozen: want });
+          mergeVersion(v);
+          if (audio) audio.src = `${v.url}?t=${Date.now()}`;
+          paintVersions();
+          toast(want ? "Frozen — this version is copied into the portal" : "Using the original file again");
+        } catch (_) {
+          if (audio && byId(id)) audio.src = byId(id).url;
+          e.target.checked = !want;
+        }
+        return;
+      }
       if (!e.target.classList.contains("ap-ver-label")) return;
-      const id = +e.target.closest(".ap-ver").dataset.id;
       const label = e.target.value.trim();
       if (!label) { e.target.value = byId(id).label; return; }
       const v = await api("PUT", `/api/versions/${id}`, { label });
@@ -909,6 +973,39 @@
     }
 
     /* ---------- upload + analysis ---------- */
+    async function addLinked(paths) {
+      const list = (paths || []).filter(Boolean);
+      if (!list.length) return;
+      drop.classList.add("busy");
+      drop.querySelector(".ap-drop-msg").textContent = list.length === 1 ? "Linking file…" : `Linking ${list.length} files…`;
+      try {
+        const res = await api("POST", `/api/tracks/${track.id}/versions/from-paths`, { paths: list });
+        for (const err of res.errors || []) toast(err, true);
+        for (const v of res.versions || []) {
+          versions.push(v);
+          if (versions.length === 1 || !slotA) slotA = v.id;
+          else { halt(); slotA = v.id; if (slotB === v.id) slotB = null; cur = "A"; }
+          refreshAll();
+          onChange();
+          if (!v.missing) runAnalysis(v, null);
+        }
+      } finally {
+        drop.classList.remove("busy");
+        resetDropMsg();
+      }
+    }
+
+    async function pickFiles() {
+      const d = Studio.desktopApi();
+      if (d && typeof d.choose_file === "function") {
+        const res = await d.choose_file("audio");
+        const paths = !res ? [] : Array.isArray(res) ? res.map((x) => (typeof x === "string" ? x : x.path)) : [res.path];
+        await addLinked(paths.filter(Boolean));
+        return;
+      }
+      fileIn.click();
+    }
+
     async function addFiles(files) {
       const list = [...files].filter((f) => {
         if (!(f.type.startsWith("audio/") || AUDIO_RE.test(f.name))) { toast(`${f.name} doesn't look like audio`, true); return false; }
@@ -936,7 +1033,10 @@
       }
     }
     function resetDropMsg() {
-      drop.querySelector(".ap-drop-msg").innerHTML = `<b>Drop audio here</b> or <button type="button" class="linkish" id="apPick">browse</button> — each file becomes a new version`;
+      const linked = !!Studio.desktopApi();
+      drop.querySelector(".ap-drop-msg").innerHTML = linked
+        ? `<b>Drop audio here</b> or <button type="button" class="linkish" id="apPick">browse</button> to link the original`
+        : `<b>Drop audio here</b> or <button type="button" class="linkish" id="apPick">browse</button> — each file becomes a new version`;
     }
 
     function runAnalysis(v, file) {
@@ -981,23 +1081,46 @@
 
     /* ---------- drop zone ---------- */
     root.addEventListener("click", (e) => {
-      if (e.target.closest("#apPick")) { e.preventDefault(); e.stopPropagation(); fileIn.click(); }
+      if (e.target.closest("#apPick")) { e.preventDefault(); e.stopPropagation(); pickFiles(); }
     });
-    drop.addEventListener("click", (e) => { if (!e.target.closest("button")) fileIn.click(); });
+    drop.addEventListener("click", (e) => { if (!e.target.closest("button")) pickFiles(); });
     fileIn.addEventListener("change", () => { if (fileIn.files.length) addFiles(fileIn.files); fileIn.value = ""; });
     root.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); drop.classList.add("over"); } });
     root.addEventListener("dragleave", (e) => { if (!root.contains(e.relatedTarget)) drop.classList.remove("over"); });
+    let desktopDropTimer = null;
+    let lastDesktopDrop = "";
+    let lastDesktopDropAt = 0;
+    const onDesktopDrop = (e) => {
+      const paths = Array.isArray(e.detail) ? e.detail.filter(Boolean) : [];
+      if (!paths.length || destroyed) return;
+      const key = paths.join("|");
+      if (key === lastDesktopDrop && Date.now() - lastDesktopDropAt < 1500) return;
+      lastDesktopDrop = key;
+      lastDesktopDropAt = Date.now();
+      if (desktopDropTimer) { clearTimeout(desktopDropTimer); desktopDropTimer = null; }
+      addLinked(paths);
+    };
+    window.addEventListener("studio-desktop-drop", onDesktopDrop);
     root.addEventListener("drop", (e) => {
       if (!e.dataTransfer?.files?.length) return;
       e.preventDefault(); drop.classList.remove("over");
+      if (Studio.desktopApi()) {
+        if (desktopDropTimer) clearTimeout(desktopDropTimer);
+        desktopDropTimer = setTimeout(() => {
+          desktopDropTimer = null;
+          toast("Couldn't read that file's location. Use browse to link the original.", true);
+        }, 1500);
+        return;
+      }
       addFiles(e.dataTransfer.files);
     });
 
     /* ---------- start ---------- */
     refreshAll();
+    Studio.desktop(() => { resetDropMsg(); if (versions.length) paintVersions(); });
     if (versions.some((v) => v.bounce_status === "pending")) pollBounce();
     // older uploads (or files whose analysis never finished) get analysed once, in the background
-    versions.filter((v) => !v.analysed).forEach((v) => runAnalysis(v, null));
+    versions.filter((v) => (!v.analysed || v.changed) && !v.missing).forEach((v) => runAnalysis(v, null));
 
     return {
       destroy() {
@@ -1007,6 +1130,8 @@
         document.removeEventListener("keydown", onKey);
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("studio-desktop-drop", onDesktopDrop);
+        if (desktopDropTimer) clearTimeout(desktopDropTimer);
         for (const e of els.values()) { e.pause(); e.src = ""; }
         els.clear();
       },

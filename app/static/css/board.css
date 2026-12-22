@@ -288,7 +288,14 @@
 .ap-ver-label:hover { border-color: var(--border); }
 .ap-ver-label:focus { border-color: var(--accent); background: var(--panel); }
 .ap-ver-meta { font-family: var(--mono); font-size: .7rem; color: var(--muted); margin-top: .1rem; }
-.ap-analyse { flex: none; font-size: .72rem; padding: .2rem .45rem; white-space: nowrap; }
+.ap-analyse, .ap-link { flex: none; font-size: .72rem; padding: .2rem .45rem; white-space: nowrap; }
+.ap-freeze {
+  display: flex; align-items: center; gap: .28rem; flex: none; cursor: pointer;
+  font-size: .72rem; color: var(--muted); white-space: nowrap; user-select: none;
+}
+.ap-freeze input { accent-color: var(--accent); margin: 0; }
+.ap-freeze:has(input:disabled) { cursor: default; opacity: .7; }
+.ap-ver.is-missing { border-color: var(--danger); }
 .ap-ver-del:hover { color: var(--danger); }
 
 /* ---------------- credits ---------------- */

@@ -6,12 +6,12 @@ redirect is re-checked, and downloads are size-limited.
 """
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import re
 import socket
-import urllib.error
+import ssl
 import urllib.parse
-import urllib.request
 from html.parser import HTMLParser
 
 UA = "Mozilla/5.0 (compatible; StudioPortal/1.0; personal plug-in catalogue)"
@@ -22,32 +22,79 @@ class FetchError(Exception):
     """Message is safe to show to the user."""
 
 
-def _check_host(url: str, allow_private: bool) -> None:
+def _resolve(url: str, allow_private: bool) -> tuple[urllib.parse.SplitResult, str, int]:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
         raise FetchError("Only http and https addresses can be fetched.")
     host = parts.hostname
     if not host:
         raise FetchError("That doesn't look like a web address.")
-    if allow_private:
-        return
+    port = parts.port or (443 if parts.scheme == "https" else 80)
     try:
-        infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80))
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror:
         raise FetchError(f"Couldn't find {host}.")
+    chosen = ""
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
+        candidate = info[4][0]
+        ip = ipaddress.ip_address(candidate)
+        if not allow_private and not ip.is_global:
             raise FetchError("That address points inside your own network, so it was not fetched.")
+        if not chosen:
+            chosen = candidate
+    if not chosen:
+        raise FetchError(f"Couldn't find {host}.")
+    return parts, chosen, port
 
 
-class _Redirects(urllib.request.HTTPRedirectHandler):
-    def __init__(self, allow_private: bool):
-        self.allow_private = allow_private
+def _host_header(parts: urllib.parse.SplitResult, port: int) -> str:
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    default = 443 if parts.scheme == "https" else 80
+    if port != default:
+        return f"{host}:{port}"
+    return host
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _check_host(newurl, self.allow_private)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+def _request_pinned(
+    parts: urllib.parse.SplitResult, ip: str, port: int, accept: str, max_bytes: int
+) -> tuple[int, str, bytes, str]:
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    headers = {
+        "Host": _host_header(parts, port),
+        "User-Agent": UA,
+        "Accept": accept,
+        "Connection": "close",
+    }
+    conn: http.client.HTTPConnection
+    if parts.scheme == "https":
+        conn = http.client.HTTPSConnection(parts.hostname, port, timeout=TIMEOUT, context=ssl.create_default_context())
+    else:
+        conn = http.client.HTTPConnection(parts.hostname, port, timeout=TIMEOUT)
+    sock = None
+    try:
+        sock = socket.create_connection((ip, port), TIMEOUT)
+        if parts.scheme == "https":
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parts.hostname)
+        conn.sock = sock
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read(max_bytes + 1)
+        if len(body) > max_bytes:
+            raise FetchError("That file is too large to fetch.")
+        ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
+        location = resp.getheader("Location") or ""
+        return resp.status, ctype, body, location
+    finally:
+        conn.close()
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 def fetch(url: str, max_bytes: int, allow_private: bool = False, accept: str = "*/*") -> tuple[str, str, bytes]:
@@ -55,24 +102,24 @@ def fetch(url: str, max_bytes: int, allow_private: bool = False, accept: str = "
     url = (url or "").strip()
     if url and "://" not in url:
         url = "https://" + url
-    _check_host(url, allow_private)
-    opener = urllib.request.build_opener(_Redirects(allow_private))
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
+    current = url
     try:
-        with opener.open(req, timeout=TIMEOUT) as r:
-            ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            body = r.read(max_bytes + 1)
-            if len(body) > max_bytes:
-                raise FetchError("That file is too large to fetch.")
-            return r.geturl(), ctype, body
-    except urllib.error.HTTPError as e:
-        raise FetchError(f"The site answered with an error ({e.code}).")
-    except urllib.error.URLError as e:
-        raise FetchError(f"Couldn't reach the site ({getattr(e, 'reason', e)}).")
-    except (TimeoutError, socket.timeout):
-        raise FetchError("The site took too long to answer.")
+        for _ in range(6):
+            parts, ip, port = _resolve(current, allow_private)
+            status, ctype, body, location = _request_pinned(parts, ip, port, accept, max_bytes)
+            if status in (301, 302, 303, 307, 308) and location:
+                current = urllib.parse.urljoin(current, location)
+                continue
+            if status >= 400:
+                raise FetchError(f"The site answered with an error ({status}).")
+            return current, ctype, body
+        raise FetchError("That address redirected too many times.")
     except FetchError:
         raise
+    except (TimeoutError, socket.timeout):
+        raise FetchError("The site took too long to answer.")
+    except OSError as e:
+        raise FetchError(f"Couldn't reach the site ({e}).")
     except Exception:
         raise FetchError("Couldn't fetch that address.")
 

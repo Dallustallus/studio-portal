@@ -5,6 +5,85 @@ Newest version first. Use: **Features** / **Changes** / **Bugs**.
 
 ---
 
+# Version 0.38
+
+## Changes
+
+- Web fetches connect to the address that was checked, including after redirects.
+- Desktop open and reveal only work for paths the portal already knows. Path APIs that read this PC’s disk are limited to this PC.
+- A Flask secret key is stored in the data folder when `SECRET_KEY` is not set.
+
+---
+
+# Version 0.37
+
+## Changes
+
+- Analyse bounce runs one file at a time. Extra requests wait their turn.
+- Files longer than 20 minutes, or larger than 800 MB, are refused.
+- An analysis that was running when the app stopped is marked interrupted so the Audio tab does not keep waiting.
+
+---
+
+# Version 0.36
+
+## Changes
+
+- Manual search ranks excerpts by meaning and by the distinctive words in the question. A named plug-in prefers that plug-in’s manual.
+
+---
+
+# Version 0.35
+
+## Features
+
+- Producer chat can shortlist owned plug-ins for questions that do not use the catalogue’s tag words. Meaning matches are combined with tags, names and descriptions.
+
+---
+
+# Version 0.34
+
+## Features
+
+- Audio versions now store maximum short-term loudness and loudness range (LRA), shown under **More**. Opening the Audio tab remeasures older versions.
+- A/B comparison reports loudness, LRA and the sample-peak difference after matching loudness. Spectrum curves stay peak-scaled tone. A loudness difference is flagged so tone is not judged from level alone.
+
+---
+
+# Version 0.33
+
+## Features
+
+- Linked Cubase projects are checked in the background, so the last-saved date updates after Cubase saves the `.cpr`.
+- Settings → Plug-in catalogue remembers the last report imported by path. **Re-import last report** previews that file again and still waits for you to apply.
+- Opening a track, or refreshing its Cubase date, fills an empty BPM from the project tempo. A BPM or key that is already set is left alone. Project key is not read from the `.cpr` yet.
+
+---
+
+# Version 0.32
+
+## Bugs
+
+- A mix that was copied into the portal stayed frozen, and Freeze could not be turned off. **Link original** on that version remembers the bounce on disk, and Freeze can then be turned off. Desktop drops no longer fall back to copying the file.
+
+---
+
+# Version 0.31
+
+## Bugs
+
+- Desktop drops copied the WAV into the portal, so the new version showed Freeze on and could not be unfrozen. Drop now links the original bounce, the same as browse.
+
+---
+
+# Version 0.30
+
+## Features
+
+- Desktop browse links an audio version to the original bounce instead of copying the WAV. **Freeze** copies that version into the portal; turning Freeze off removes the copy when the original is still there. Browser upload still copies the file.
+
+---
+
 # Version 0.29
 
 ## Features

@@ -112,7 +112,9 @@
         <button class="btn" type="button" id="pickReport">{{ icon('folder', 16) }} Choose file</button>
         <span class="file-name muted" id="reportFileName">No file chosen</span>
         <button class="btn primary" type="button" id="importBtn">{{ icon('upload', 16) }} Preview changes</button>
+        <button class="btn" type="button" id="reimportReport" hidden>Re-import last report</button>
       </div>
+      <p class="muted" id="lastReportHint" hidden></p>
       <div class="import-preview" id="importPreview" hidden></div>
       <p id="importResult" class="muted" style="margin-bottom:0"></p>
     </div>
